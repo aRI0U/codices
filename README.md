@@ -35,8 +35,8 @@ the production service before starting development on the same API port.
 - Set model and thinking level per chat. Reopening a chat restores its profile.
 - Read streaming responses, expandable tool calls, terminal output, and file diffs.
 - Click mentioned HTML files to open them in your default browser, including relative file paths.
-- See token totals and Codex-reported billing estimates below each chat; click for a breakdown,
-  account limits, and available credit information.
+- See remaining account credits below each chat, with token totals as a secondary readout. Click for
+  the monthly allowance, reset date, workspace balance, token breakdown, and per-chat estimates.
 - Answer approvals and questions inline, or stop a running turn.
 - Find attention states, unread activity, and jump to the latest output without losing your place.
 - Restore open panels, widths, and unsent drafts after a browser reload.
@@ -52,8 +52,12 @@ apply. A listed model is a catalog entry; a completed turn confirms inference ac
 
 Token counts update from Codex events while a chat runs, with no extra model requests. Saved-chat
 snapshots refresh every 30 seconds. Billing and account reads are cached and shared for a minute;
-background refresh pauses when the browser tab is hidden. Cost estimates come directly from Codex
-when available and are labeled as estimates. Missing figures appear as unreported, not zero.
+periodic refresh pauses when the browser tab is hidden. Cost estimates come directly from Codex when
+available and are labeled as estimates. Missing figures appear as unreported, not zero. For Business
+and Team plans, the main readout uses the monthly credit allowance left (limit minus usage). A
+workspace-wide credit balance remains separate. Plans whose allowance units are unknown show their
+reported remaining percentage. Account balances refresh once per minute across all open chats and
+update after Codex account notifications.
 
 ## Keyboard
 

@@ -65,7 +65,7 @@ without a native picker, the built-in browser remains available.
 The production bundle is served by the installed `io.codices.local` launch agent on loopback port
 4310. Its health endpoint reports ready. After installing the service, the read-only runtime check
 again found four models and 259 saved chats, and Chrome opened saved transcripts in separate columns
-without browser errors. The full verification task passes **52 tests**. Development startup and the
+without browser errors. The full verification task passes **57 tests**. Development startup and the
 Vite API proxy were also checked against the actual local runtime.
 
 ## Compact interface update
@@ -96,5 +96,15 @@ estimates, unknown costs without fabricated zeros, live updates scoped to the co
 reload recovery. Token and billing reads do not run inference.
 
 A read-only probe of the installed runtime confirmed existing-chat token snapshots, per-thread
-backend estimates, and ChatGPT Business account limits. Account spend-control strings have no
-documented currency unit in this protocol, so the UI displays their reported remaining percentage.
+backend estimates, and ChatGPT Business account limits. The installed Business Usage & Billing view
+and official Codex status implementation confirm the monthly spend-control strings are credit
+amounts for Business/Team; other workspace unit types retain percentage-only fallback.
+
+## Remaining-credit priority
+
+Five additional unit checks cover monthly credit caps, balance/zero/unlimited/unknown distinctions,
+overage clamping, malformed values, quota windows, and unknown/USD plan fallback. The browser suite
+verifies the remaining-credit action appears first, all panes share one initial account read,
+account notifications update every footer, Business monthly credits include reset and limit/usage
+details, and per-chat cost estimates stay in the details. Test fixtures use synthetic account
+amounts.

@@ -9,22 +9,9 @@ import type {
   ThreadUsageResponse,
 } from "../shared/types.ts";
 import { api } from "./api.ts";
+import { useAccountUsage } from "./account-usage.ts";
+import { remainingCredits, remainingCreditsLabel } from "./remaining-credits.ts";
 
-let accountSnapshot: BillingSummary | null = null;
-let accountFetched = 0;
-let accountFlight: Promise<BillingSummary> | null = null;
-function readAccountBilling(): Promise<BillingSummary> {
-  if (accountSnapshot && Date.now() - accountFetched < 60000) {
-    return Promise.resolve(accountSnapshot);
-  }
-  return accountFlight ??= api<BillingSummary>("/billing").then((value) => {
-    accountSnapshot = value;
-    accountFetched = Date.now();
-    return value;
-  }).finally(() => {
-    accountFlight = null;
-  });
-}
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const number = (value: number | null | undefined) =>
   value == null ? "Not reported" : value.toLocaleString("en");
@@ -86,7 +73,7 @@ function WindowUsage({ window, label }: { window: RateLimitWindow | null; label:
 
 export default function UsageStrip({ id, external }: { id: string; external: boolean }) {
   const [usage, setUsage] = useState<ThreadUsageResponse>({ tokenUsage: null, billing: null });
-  const [account, setAccount] = useState<BillingSummary | null>(null);
+  const { account, error: accountError, refresh: refreshAccount } = useAccountUsage();
   const [open, setOpen] = useState<"tokens" | "billing" | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -124,10 +111,6 @@ export default function UsageStrip({ id, external }: { id: string; external: boo
     let completed: ReturnType<typeof setTimeout> | undefined;
     const event = (message: Event) => {
       const data = (message as CustomEvent<Extract<ServerEvent, { type: "notification" }>>).detail;
-      if (data.method === "account/rateLimits/updated") {
-        accountFetched = 0;
-        return;
-      }
       if (data.params.threadId !== id) return;
       if (data.method === "thread/tokenUsage/updated" && data.params.tokenUsage) {
         liveRevision.current++;
@@ -165,53 +148,48 @@ export default function UsageStrip({ id, external }: { id: string; external: boo
   const refresh = useCallback(async () => {
     setBusy(true);
     try {
-      await Promise.all([
-        load(),
-        readAccountBilling().then((value) => {
-          if (mounted.current) setAccount(value);
-        }),
-      ]);
+      await Promise.all([load(), refreshAccount()]);
     } catch (e) {
       if (mounted.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
       if (mounted.current) setBusy(false);
     }
-  }, [load]);
-  useEffect(() => {
-    if (open !== "billing") return;
-    const interval = setInterval(() => {
-      if (!document.hidden) refresh();
-    }, 60000);
-    return () => clearInterval(interval);
-  }, [open, refresh]);
+  }, [load, refreshAccount]);
 
   const total = usage.tokenUsage?.total;
   const amount = estimate(usage.billing);
+  const remaining = remainingCredits(account);
   return (
     <div className="usage-strip" data-testid={`usage-strip-${id}`} ref={container}>
       <button
         type="button"
-        aria-label={`Token usage for ${id}`}
-        aria-expanded={open === "tokens"}
-        title="Tokens reported by Codex; click for the breakdown"
-        onClick={() => setOpen((old) => old === "tokens" ? null : "tokens")}
-      >
-        {total?.totalTokens == null ? "Tokens —" : `${compact.format(total.totalTokens)} tokens`}
-        <ChevronUp size={10} />
-      </button>
-      <button
-        type="button"
-        className="usage-billing-button"
+        className="usage-balance-button"
+        data-testid={`remaining-credits-${id}`}
         aria-label={`Billing for ${id}`}
         aria-expanded={open === "billing"}
-        title="Codex billing estimate and account limits"
+        title="Remaining account credits and allowance; click for details"
         onClick={() => {
           const next = open === "billing" ? null : "billing";
           setOpen(next);
           if (next) refresh();
         }}
       >
-        {amount ?? "Billing"}
+        {account
+          ? remainingCreditsLabel(remaining)
+          : accountError
+          ? "Credits unavailable"
+          : "Credits …"}
+        <ChevronUp size={10} />
+      </button>
+      <button
+        type="button"
+        className="usage-token-button"
+        aria-label={`Token usage for ${id}`}
+        aria-expanded={open === "tokens"}
+        title="Tokens reported by Codex; click for the breakdown"
+        onClick={() => setOpen((old) => old === "tokens" ? null : "tokens")}
+      >
+        {total?.totalTokens == null ? "Tokens —" : `${compact.format(total.totalTokens)} tokens`}
         <ChevronUp size={10} />
       </button>
       {open && (
@@ -288,7 +266,40 @@ export default function UsageStrip({ id, external }: { id: string; external: boo
             )
             : (
               <>
+                <div
+                  className="remaining-credit-highlight"
+                  data-testid={`credit-balance-details-${id}`}
+                >
+                  <span>
+                    {remaining.kind === "monthly"
+                      ? "Monthly credits left"
+                      : "Remaining credits & allowance"}
+                  </span>
+                  <strong>
+                    {remaining.value !== null
+                      ? remaining.value.toLocaleString("en", { maximumFractionDigits: 2 })
+                      : remainingCreditsLabel(remaining)}
+                  </strong>
+                  {remaining.percent !== null && <small>{remaining.percent}% remaining</small>}
+                  {remaining.resetsAt !== null && (
+                    <small>Resets {new Date(remaining.resetsAt * 1000).toLocaleString()}</small>
+                  )}
+                </div>
                 <dl className="usage-breakdown">
+                  {remaining.kind === "monthly" && (
+                    <>
+                      <div>
+                        <dt>Monthly credit limit</dt>
+                        <dd>{number(remaining.limit)}</dd>
+                      </div>
+                      <div>
+                        <dt>Monthly credits used</dt>
+                        <dd>
+                          {remaining.used?.toLocaleString("en", { maximumFractionDigits: 2 })}
+                        </dd>
+                      </div>
+                    </>
+                  )}
                   <div>
                     <dt>This chat</dt>
                     <dd>{amount ?? "Cost not reported"}</dd>
@@ -309,7 +320,7 @@ export default function UsageStrip({ id, external }: { id: string; external: boo
                   </div>
                   {account?.credits && (
                     <div>
-                      <dt>Credit balance</dt>
+                      <dt>Workspace credit balance</dt>
                       <dd>
                         {account.credits.unlimited
                           ? "Unlimited"
@@ -366,7 +377,9 @@ export default function UsageStrip({ id, external }: { id: string; external: boo
                 </p>
               </>
             )}
-          {error && <p className="usage-warning" role="alert">{error}</p>}
+          {(error || accountError) && (
+            <p className="usage-warning" role="alert">{error || accountError}</p>
+          )}
         </div>
       )}
     </div>

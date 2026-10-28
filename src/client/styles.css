@@ -1763,8 +1763,36 @@ select option {
 .usage-strip > button:hover, .usage-strip > button[aria-expanded="true"] {
   color: var(--ink);
 }
-.usage-billing-button {
+.usage-balance-button {
+  color: var(--ink);
+  font-weight: 500;
+}
+.usage-token-button {
   margin-left: auto;
+  color: var(--faint);
+}
+.remaining-credit-highlight {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 3px 0 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.remaining-credit-highlight > span {
+  color: var(--muted);
+  font-size: 10px;
+}
+.remaining-credit-highlight > strong {
+  color: var(--accent);
+  font-size: 22px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.remaining-credit-highlight > small {
+  color: var(--muted);
+  font-size: 10px;
 }
 .usage-popover {
   position: absolute;

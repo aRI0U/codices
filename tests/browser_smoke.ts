@@ -145,6 +145,7 @@ const billingSummary: BillingSummary = {
   individualLimit: null,
   ordinaryUsageAllowed: true,
 };
+let billingReads = 0;
 const requests = new Map<string, PendingRequest>();
 const received: { path: string; body: Record<string, unknown> }[] = [];
 let createdCount = 0;
@@ -196,7 +197,10 @@ const server = Deno.serve(
       });
     }
     if (path === "/api/bootstrap") return json(bootstrap);
-    if (path === "/api/billing") return json(billingSummary);
+    if (path === "/api/billing") {
+      billingReads++;
+      return json(billingSummary);
+    }
     const usageRequest = path.match(/^\/api\/threads\/([^/]+)\/usage$/);
     if (request.method === "GET" && usageRequest) {
       return json({
@@ -395,8 +399,22 @@ try {
   console.log("✓ Local HTML markdown, inline-code, and prose references open only when clicked");
 
   await browser.waitFor(
-    `document.querySelector('[data-testid="usage-strip-alpha"]')?.innerText.includes('14K') && document.querySelector('[data-testid="usage-strip-beta"]')?.innerText.includes('$0.12')`,
-    "Bottom usage strips should hydrate saved token usage and runtime-provided cost estimates",
+    `document.querySelector('[data-testid="usage-strip-alpha"]')?.innerText.includes('14K') && document.querySelector('[data-testid="usage-strip-alpha"]')?.innerText.includes('42.5 credits left') && document.querySelector('[data-testid="usage-strip-beta"]')?.innerText.includes('42.5 credits left')`,
+    "Bottom usage strips should foreground the shared remaining-credit balance",
+  );
+  assert.equal(billingReads, 1, "All chat footers should share one cached account-balance request");
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector('[data-testid="usage-strip-alpha"] > button')?.dataset.testid`,
+    ),
+    "remaining-credits-alpha",
+    "Remaining credits should be the primary footer action, ahead of token counts",
+  );
+  assert.ok(
+    !(await browser.evaluate<string>(
+      `document.querySelector('[data-testid="usage-strip-beta"]').innerText`,
+    )).includes("$0.12"),
+    "Per-chat spend estimates belong in the details rather than replacing remaining credits",
   );
   await browser.click('[aria-label="Token usage for alpha"]');
   await browser.waitFor(
@@ -447,6 +465,88 @@ try {
     "Billing detail should display the runtime's estimated USD amount",
   );
   await browser.click('[aria-label="Billing for beta"]');
+
+  billingSummary.credits = { hasCredits: true, unlimited: false, balance: null };
+  billingSummary.individualLimit = {
+    limit: "1000",
+    used: "400",
+    remainingPercent: 60,
+    resetsAt: now + 86400,
+  };
+  notification("account/rateLimits/updated", {
+    rateLimits: {
+      planType: billingSummary.planType,
+      primary: billingSummary.primary,
+      secondary: billingSummary.secondary,
+      credits: billingSummary.credits,
+      individualLimit: billingSummary.individualLimit,
+    },
+  });
+  await browser.waitFor(
+    `document.querySelector('[data-testid="usage-strip-alpha"]')?.innerText.includes('600 monthly credits left') && document.querySelector('[data-testid="usage-strip-beta"]')?.innerText.includes('600 monthly credits left')`,
+    "A Business personal cap should show the exact monthly credits remaining",
+  );
+  const allowanceFooter = await browser.evaluate<string>(
+    `document.querySelector('[data-testid="usage-strip-alpha"]').innerText`,
+  );
+  assert.ok(
+    !allowanceFooter.includes("0 credits"),
+    "An unknown balance must never appear as zero credits",
+  );
+  await browser.click('[aria-label="Billing for alpha"]');
+  await browser.waitFor(
+    `(() => { const text = document.querySelector('[data-testid="credit-balance-details-alpha"]')?.innerText || ''; return text.includes('600') && text.includes('60%') && text.includes('Resets'); })()`,
+    "Monthly credits, remaining percentage, and reset time should be visible together",
+  );
+  const monthlyDetails = await browser.evaluate<string>(
+    `document.querySelector('[data-testid="billing-details-alpha"]').innerText`,
+  );
+  assert.ok(monthlyDetails.includes("Monthly credit limit"));
+  assert.ok(monthlyDetails.includes("Monthly credits used"));
+  assert.ok(monthlyDetails.includes("1,000") && monthlyDetails.includes("400"));
+  await browser.click('[aria-label="Billing for alpha"]');
+
+  billingSummary.planType = "ent26";
+  notification("account/rateLimits/updated", {
+    rateLimits: {
+      planType: billingSummary.planType,
+      primary: billingSummary.primary,
+      secondary: billingSummary.secondary,
+      credits: billingSummary.credits,
+      individualLimit: billingSummary.individualLimit,
+    },
+  });
+  await browser.waitFor(
+    `document.querySelector('[data-testid="remaining-credits-alpha"]')?.innerText.includes('60% allowance left') && document.querySelector('[data-testid="remaining-credits-beta"]')?.innerText.includes('60% allowance left')`,
+    "A USD-billed or unknown-unit account must retain the reported percentage rather than claim credits",
+  );
+  assert.ok(
+    !(await browser.evaluate<string>(
+      `document.querySelector('[data-testid="remaining-credits-alpha"]').innerText`,
+    )).includes("600 monthly credits"),
+    "The same raw spend fields must not be labeled as credits for a USD-billed plan",
+  );
+
+  billingSummary.planType = "business";
+  billingSummary.credits = { hasCredits: true, unlimited: false, balance: "18.25" };
+  billingSummary.individualLimit = null;
+  notification("account/rateLimits/updated", {
+    rateLimits: {
+      planType: billingSummary.planType,
+      primary: billingSummary.primary,
+      secondary: billingSummary.secondary,
+      credits: billingSummary.credits,
+      individualLimit: null,
+    },
+  });
+  await browser.waitFor(
+    `document.querySelector('[data-testid="usage-strip-alpha"]')?.innerText.includes('18.25 credits left') && document.querySelector('[data-testid="usage-strip-beta"]')?.innerText.includes('18.25 credits left')`,
+    "Account credit updates should refresh all open chat footers together",
+  );
+  console.log(
+    "✓ Shared remaining credits lead the footer and unknown balances retain the reported allowance",
+  );
+
   usage.alpha = {
     ...usage.alpha,
     total: {
@@ -706,6 +806,10 @@ try {
   await browser.waitFor(
     `document.querySelector('[data-testid="usage-strip-alpha"]')?.innerText.includes('16K')`,
     "Reload should recover persisted token usage without double counting",
+  );
+  await browser.waitFor(
+    `document.querySelector('[data-testid="usage-strip-alpha"]')?.innerText.includes('18.25 credits left')`,
+    "Reload should recover the latest shared credit balance",
   );
   console.log("✓ Reload restores panes and drafts; sends use the selected per-chat profile");
 

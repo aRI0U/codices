@@ -109,10 +109,21 @@ not calculate costs from a model rate table. Account limits and credit details c
 reads coalesce and cache for 60 seconds, including unavailable responses.
 
 The browser consumes existing live events without extra model calls, refreshes saved snapshots every
-30 seconds and managed snapshots every minute while visible, and refreshes after completion. Account
-details are fetched on demand and refreshed each minute while open. Billing estimates may lag live
-token counts and are distinct from an invoice. All telemetry calls are reads.
+30 seconds and managed snapshots every minute while visible, and refreshes after completion. One
+browser account store fetches the balance on mount, shares it across panes, and refreshes each
+minute while visible. Account notifications update every footer from the shared snapshot. Billing
+estimates may lag live token counts and are distinct from an invoice. All telemetry calls are reads.
 
 Protocol and billing semantics follow the
 [official app-server documentation](https://learn.chatgpt.com/docs/app-server) and
 [ChatGPT Work usage and cost](https://learn.chatgpt.com/docs/enterprise/chatgpt-work-usage-and-cost).
+
+## Remaining credits
+
+Remaining credits are the primary footer action. For Business/Team accounts, spend-control `limit`
+and `used` values are monthly credits; the displayed remainder is their nonnegative difference. This
+follows the
+[official Codex status implementation](https://github.com/openai/codex/blob/main/codex-rs/tui/src/status/rate_limits.rs)
+and the installed VS Code Usage & Billing view. The workspace credit balance is a separate field and
+is not substituted for the monthly personal cap. Unknown/USD workspace units retain a percentage
+fallback. No allowance figure is interpreted as a monetary invoice.
