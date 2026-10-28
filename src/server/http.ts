@@ -2,6 +2,7 @@ import { extname, resolve, sep } from "node:path";
 import { Bridge, HttpError } from "./bridge.ts";
 import { listFolders, nativeFolderPicker } from "./folders.ts";
 import { openInVSCode } from "./editor.ts";
+import { openHtmlDocument } from "./html.ts";
 import { json, jsonBody, SECURITY_HEADERS, validateRequest } from "./security.ts";
 import { RpcError } from "./rpc.ts";
 import type { ServerEvent } from "../shared/types.ts";
@@ -35,6 +36,7 @@ export function createHandler(bridge: Bridge) {
         return json(bridge.bootstrap());
       }
       if (request.method === "GET" && path === "/api/events") return events(request, bridge);
+      if (request.method === "GET" && path === "/api/billing") return json(await bridge.billing());
       if (request.method === "GET" && path === "/api/threads") {
         return json(await bridge.list(url.searchParams));
       }
@@ -51,12 +53,25 @@ export function createHandler(bridge: Bridge) {
       if (request.method === "POST" && path === "/api/open-vscode") {
         return json(await openInVSCode((await jsonBody(request)).cwd));
       }
+      if (request.method === "POST" && path === "/api/open-html") {
+        const body = await jsonBody(request);
+        if (typeof body.threadId !== "string" || !/^[a-zA-Z0-9_-]{1,200}$/.test(body.threadId)) {
+          throw new HttpError(400, "Choose a chat for this HTML document.");
+        }
+        bridge.ready();
+        const { thread } = await bridge.rpc.call<{ thread: { cwd: string } }>("thread/read", {
+          threadId: body.threadId,
+          includeTurns: false,
+        });
+        return json(await openHtmlDocument(body.path, thread.cwd, bridge.config.home));
+      }
       const match = path.match(
-        /^\/api\/threads\/([a-zA-Z0-9_-]{1,200})(?:\/(profile|turns|interrupt|rename|archive))?$/,
+        /^\/api\/threads\/([a-zA-Z0-9_-]{1,200})(?:\/(profile|turns|interrupt|rename|archive|usage))?$/,
       );
       if (match) {
         const [, id, action] = match;
         if (request.method === "GET" && !action) return json(await bridge.read(id));
+        if (request.method === "GET" && action === "usage") return json(await bridge.usage(id));
         if (request.method === "PATCH" && action === "profile") {
           return json(await bridge.setProfile(id, await jsonBody(request)));
         }

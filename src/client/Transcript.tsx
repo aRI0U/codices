@@ -1,5 +1,5 @@
-import { memo, useMemo, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { Fragment, memo, type ReactNode, useMemo, useState } from "react";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   ArrowUp,
@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { PendingRequest, Thread, TranscriptItem } from "../shared/types.ts";
 import { post } from "./api.ts";
+import { isLocalHtmlReference, remarkLocalHtmlLinks, splitHtmlReferences } from "./html-links.ts";
 
 function stringify(value: unknown): string {
   if (value == null) return "";
@@ -33,13 +34,73 @@ function clip(value: string, length = 16000): string {
     : value;
 }
 
-const Markdown = memo(function Markdown({ text }: { text: string }) {
+function LocalHtmlLink({ reference, threadId, children }: {
+  reference: string;
+  threadId: string;
+  children: ReactNode;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <>
+      <button
+        type="button"
+        className="local-html-link"
+        data-testid="local-html-link"
+        data-path={reference}
+        data-thread-id={threadId}
+        title={`Open ${reference} in browser`}
+        aria-label={`Open HTML file ${reference}`}
+        aria-busy={busy}
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setError("");
+          try {
+            await post("/open-html", { threadId, path: reference });
+          } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {children}
+      </button>
+      {error && <span className="html-link-error" role="alert">{error}</span>}
+    </>
+  );
+}
+
+function LocalHtmlText({ text, threadId }: { text: string; threadId: string }) {
+  return (
+    <>
+      {splitHtmlReferences(text).map((part, index) =>
+        part.reference
+          ? (
+            <LocalHtmlLink key={index} reference={part.reference} threadId={threadId}>
+              {part.text}
+            </LocalHtmlLink>
+          )
+          : <Fragment key={index}>{part.text}</Fragment>
+      )}
+    </>
+  );
+}
+
+const Markdown = memo(function Markdown({ text, threadId }: { text: string; threadId: string }) {
   return (
     <div className="markdown">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkLocalHtmlLinks]}
+        urlTransform={(url) => isLocalHtmlReference(url) ? url : defaultUrlTransform(url)}
         components={{
-          a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+          a: ({ children, href }) =>
+            !href
+              ? <span>{children}</span>
+              : isLocalHtmlReference(href)
+              ? <LocalHtmlLink reference={href} threadId={threadId}>{children}</LocalHtmlLink>
+              : <a href={href} target="_blank" rel="noreferrer">{children}</a>,
           img: ({ src, alt }) => (
             <a
               href={typeof src === "string" ? src : undefined}
@@ -101,7 +162,7 @@ export function Transcript({ thread }: { thread: Thread }) {
       )}
       {visible.map((entry) =>
         entry.item
-          ? <ItemView key={entry.key} item={entry.item} />
+          ? <ItemView key={entry.key} item={entry.item} threadId={thread.id} />
           : (
             <div key={entry.key} className="transcript-error">
               <CircleHelp size={14} />
@@ -113,206 +174,218 @@ export function Transcript({ thread }: { thread: Thread }) {
   );
 }
 
-const ItemView = memo(function ItemView({ item }: { item: TranscriptItem }) {
-  const [copied, setCopied] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  if (item.type === "userMessage") {
-    const text = item.content?.map((c) =>
-      c.text || (c.type.toLowerCase().includes("image")
-        ? "[Image attachment]"
-        : c.type === "skill"
-        ? `[Skill: ${c.name || "attached"}]`
-        : "")
-    ).filter(Boolean).join("\n") || item.text || "";
-    return (
-      <div className="message user-message">
-        <div className="message-label">
-          <span className="user-avatar">Y</span>
-          <span>You</span>
-        </div>
-        <div
-          className={`user-message-body ${
-            text.length > 3000 && !expanded ? "message-clipped" : ""
-          }`}
-        >
-          <Markdown text={expanded ? text : text.slice(0, 3000)} />
-        </div>
-        {text.length > 3000 && (
-          <button
-            type="button"
-            className="expand-message"
-            onClick={() =>
-              setExpanded(!expanded)}
-          >
-            {expanded ? "Show less" : "Read full message"}
-          </button>
-        )}
-      </div>
-    );
-  }
-  if (item.type === "agentMessage") {
-    if (!item.text) return null;
-    return (
-      <div className="message agent-message">
-        <div className="message-label">
-          <span className="assistant-avatar">
-            <span />
-            <span />
-            <span />
-          </span>
-          <span>Codex</span>
-          <button
-            type="button"
-            className="message-copy"
-            aria-label="Copy Codex message"
-            title="Copy message"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(item.text || "");
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1600);
-              } catch { /* Browser may restrict clipboard. */ }
-            }}
-          >
-            {copied ? <Check size={12} /> : <Copy size={12} />}
-          </button>
-        </div>
-        <Markdown text={item.text} />
-      </div>
-    );
-  }
-  if (item.type === "reasoning") {
-    if (!item.summary?.some(Boolean)) return null;
-    return (
-      <details className="reasoning-block">
-        <summary>
-          <span className="thinking-symbol">✳</span>Thinking<ChevronRight size={12} />
-        </summary>
-        <div>
-          <Markdown text={item.summary.join("\n\n")} />
-        </div>
-      </details>
-    );
-  }
-  if (item.type === "commandExecution") {
-    return (
-      <details
-        className={`tool-block command-block ${item.status === "inProgress" ? "running" : ""}`}
-      >
-        <summary>
-          <span className="tool-icon">
-            <Terminal size={13} />
-          </span>
-          <span className="tool-title">{item.command || "Running command"}</span>
-          {item.status === "inProgress"
-            ? <LoaderCircle size={12} className="spin" />
-            : item.exitCode === 0
-            ? <Check size={12} className="success-icon" />
-            : item.exitCode != null
-            ? <span className="exit-code">exit {item.exitCode}</span>
-            : null}
-          <ChevronRight size={12} className="tool-chevron" />
-        </summary>
-        <div className="tool-body">
-          <div className="tool-command">
-            <span>$</span> {item.command}
+const ItemView = memo(
+  function ItemView({ item, threadId }: { item: TranscriptItem; threadId: string }) {
+    const [copied, setCopied] = useState(false);
+    const [expanded, setExpanded] = useState(false);
+    if (item.type === "userMessage") {
+      const text = item.content?.map((c) =>
+        c.text || (c.type.toLowerCase().includes("image")
+          ? "[Image attachment]"
+          : c.type === "skill"
+          ? `[Skill: ${c.name || "attached"}]`
+          : "")
+      ).filter(Boolean).join("\n") || item.text || "";
+      return (
+        <div className="message user-message">
+          <div className="message-label">
+            <span className="user-avatar">Y</span>
+            <span>You</span>
           </div>
-          {item.aggregatedOutput
-            ? <pre>{clip(item.aggregatedOutput)}</pre>
-            : (
-              <div className="tool-muted">
-                {item.status === "inProgress" ? "Waiting for output…" : "No output"}
-              </div>
-            )}
+          <div
+            className={`user-message-body ${
+              text.length > 3000 && !expanded ? "message-clipped" : ""
+            }`}
+          >
+            <Markdown text={expanded ? text : text.slice(0, 3000)} threadId={threadId} />
+          </div>
+          {text.length > 3000 && (
+            <button
+              type="button"
+              className="expand-message"
+              onClick={() =>
+                setExpanded(!expanded)}
+            >
+              {expanded ? "Show less" : "Read full message"}
+            </button>
+          )}
         </div>
-      </details>
-    );
-  }
-  if (item.type === "fileChange") {
-    return (
-      <details className="tool-block file-block">
-        <summary>
-          <span className="tool-icon">
-            <FileCode2 size={13} />
-          </span>
-          <span className="tool-title">
-            {item.changes?.length === 1
-              ? item.changes[0].path.split("/").at(-1)
-              : `${item.changes?.length || 0} files changed`}
-          </span>
-          <span className="file-count">{item.status === "failed" ? "failed" : "diff"}</span>
-          <ChevronRight size={12} className="tool-chevron" />
-        </summary>
-        <div className="tool-body">
-          {item.changes?.map((change) => (
-            <div className="file-change" key={change.path}>
-              <strong>{change.path}</strong>
-              <pre className="diff-output">{clip(change.diff)}</pre>
+      );
+    }
+    if (item.type === "agentMessage") {
+      if (!item.text) {
+        return null;
+      }
+      return (
+        <div className="message agent-message">
+          <div className="message-label">
+            <span className="assistant-avatar">
+              <span />
+              <span />
+              <span />
+            </span>
+            <span>Codex</span>
+            <button
+              type="button"
+              className="message-copy"
+              aria-label="Copy Codex message"
+              title="Copy message"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(item.text || "");
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1600);
+                } catch { /* Browser may restrict clipboard. */ }
+              }}
+            >
+              {copied ? <Check size={12} /> : <Copy size={12} />}
+            </button>
+          </div>
+          <Markdown text={item.text} threadId={threadId} />
+        </div>
+      );
+    }
+    if (item.type === "reasoning") {
+      if (!item.summary?.some(Boolean)) return null;
+      return (
+        <details className="reasoning-block">
+          <summary>
+            <span className="thinking-symbol">✳</span>Thinking<ChevronRight size={12} />
+          </summary>
+          <div>
+            <Markdown text={item.summary.join("\n\n")} threadId={threadId} />
+          </div>
+        </details>
+      );
+    }
+    if (item.type === "commandExecution") {
+      return (
+        <details
+          className={`tool-block command-block ${item.status === "inProgress" ? "running" : ""}`}
+        >
+          <summary>
+            <span className="tool-icon">
+              <Terminal size={13} />
+            </span>
+            <span className="tool-title">{item.command || "Running command"}</span>
+            {item.status === "inProgress"
+              ? <LoaderCircle size={12} className="spin" />
+              : item.exitCode === 0
+              ? <Check size={12} className="success-icon" />
+              : item.exitCode != null
+              ? <span className="exit-code">exit {item.exitCode}</span>
+              : null}
+            <ChevronRight size={12} className="tool-chevron" />
+          </summary>
+          <div className="tool-body">
+            <div className="tool-command">
+              <span>$</span> {item.command}
             </div>
-          ))}
+            {item.aggregatedOutput
+              ? <pre><LocalHtmlText text={clip(item.aggregatedOutput)} threadId={threadId} /></pre>
+              : (
+                <div className="tool-muted">
+                  {item.status === "inProgress" ? "Waiting for output…" : "No output"}
+                </div>
+              )}
+          </div>
+        </details>
+      );
+    }
+    if (item.type === "fileChange") {
+      return (
+        <details className="tool-block file-block">
+          <summary>
+            <span className="tool-icon">
+              <FileCode2 size={13} />
+            </span>
+            <span className="tool-title">
+              {item.changes?.length === 1
+                ? item.changes[0].path.split("/").at(-1)
+                : `${item.changes?.length || 0} files changed`}
+            </span>
+            <span className="file-count">{item.status === "failed" ? "failed" : "diff"}</span>
+            <ChevronRight size={12} className="tool-chevron" />
+          </summary>
+          <div className="tool-body">
+            {item.changes?.map((change) => (
+              <div className="file-change" key={change.path}>
+                <strong>
+                  {isLocalHtmlReference(change.path)
+                    ? (
+                      <LocalHtmlLink reference={change.path} threadId={threadId}>
+                        {change.path}
+                      </LocalHtmlLink>
+                    )
+                    : change.path}
+                </strong>
+                <pre className="diff-output">{clip(change.diff)}</pre>
+              </div>
+            ))}
+          </div>
+        </details>
+      );
+    }
+    if (item.type === "plan") {
+      return (
+        <div className="plan-block">
+          <span className="plan-label">PLAN</span>
+          <Markdown text={item.text || ""} threadId={threadId} />
         </div>
-      </details>
-    );
-  }
-  if (item.type === "plan") {
-    return (
-      <div className="plan-block">
-        <span className="plan-label">PLAN</span>
-        <Markdown text={item.text || ""} />
-      </div>
-    );
-  }
-  if (item.type === "contextCompaction") {
-    return (
-      <div className="transcript-milestone">
-        Context compacted<span />
-      </div>
-    );
-  }
-  if (item.type === "webSearch") {
+      );
+    }
+    if (item.type === "contextCompaction") {
+      return (
+        <div className="transcript-milestone">
+          Context compacted<span />
+        </div>
+      );
+    }
+    if (item.type === "webSearch") {
+      return (
+        <details className="tool-block">
+          <summary>
+            <span className="tool-icon">
+              <Globe size={13} />
+            </span>
+            <span className="tool-title">{String(item.query || "Searching the web")}</span>
+            <ChevronRight size={12} className="tool-chevron" />
+          </summary>
+          <div className="tool-body">
+            <pre>{clip(stringify(item.action || item))}</pre>
+          </div>
+        </details>
+      );
+    }
+    if (["hookPrompt", "sleep", "subAgentActivity"].includes(item.type)) return null;
+    const label = item.type === "mcpToolCall"
+      ? `${item.server || "Tool"} · ${item.tool || "call"}`
+      : item.type === "dynamicToolCall"
+      ? String(item.tool || "Tool call")
+      : item.type === "collabAgentToolCall"
+      ? `Agent · ${item.tool || "collaboration"}`
+      : item.type === "functionCallOutput"
+      ? String(item.name || "Tool result")
+      : item.type.replace(/([A-Z])/g, " $1").toLowerCase();
+    const output = item.output || item.result || item.contentItems || item.error || item.prompt ||
+      item.review || item.arguments;
     return (
       <details className="tool-block">
         <summary>
           <span className="tool-icon">
-            <Globe size={13} />
+            {item.type === "collabAgentToolCall" ? <Users size={13} /> : <Terminal size={13} />}
           </span>
-          <span className="tool-title">{String(item.query || "Searching the web")}</span>
+          <span className="tool-title">{label}</span>
+          {item.status === "inProgress" && <LoaderCircle size={12} className="spin" />}
           <ChevronRight size={12} className="tool-chevron" />
         </summary>
         <div className="tool-body">
-          <pre>{clip(stringify(item.action || item))}</pre>
+          <pre>{clip(stringify(output) || "Activity recorded in this conversation.")}</pre>
         </div>
       </details>
     );
-  }
-  if (["hookPrompt", "sleep", "subAgentActivity"].includes(item.type)) return null;
-  const label = item.type === "mcpToolCall"
-    ? `${item.server || "Tool"} · ${item.tool || "call"}`
-    : item.type === "dynamicToolCall"
-    ? String(item.tool || "Tool call")
-    : item.type === "collabAgentToolCall"
-    ? `Agent · ${item.tool || "collaboration"}`
-    : item.type === "functionCallOutput"
-    ? String(item.name || "Tool result")
-    : item.type.replace(/([A-Z])/g, " $1").toLowerCase();
-  const output = item.output || item.result || item.contentItems || item.error || item.prompt ||
-    item.review || item.arguments;
-  return (
-    <details className="tool-block">
-      <summary>
-        <span className="tool-icon">
-          {item.type === "collabAgentToolCall" ? <Users size={13} /> : <Terminal size={13} />}
-        </span>
-        <span className="tool-title">{label}</span>
-        {item.status === "inProgress" && <LoaderCircle size={12} className="spin" />}
-        <ChevronRight size={12} className="tool-chevron" />
-      </summary>
-      <div className="tool-body">
-        <pre>{clip(stringify(output) || "Activity recorded in this conversation.")}</pre>
-      </div>
-    </details>
-  );
-});
+  },
+);
 
 interface Question {
   id: string;

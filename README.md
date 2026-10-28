@@ -34,6 +34,9 @@ the production service before starting development on the same API port.
   information.
 - Set model and thinking level per chat. Reopening a chat restores its profile.
 - Read streaming responses, expandable tool calls, terminal output, and file diffs.
+- Click mentioned HTML files to open them in your default browser, including relative file paths.
+- See token totals and Codex-reported billing estimates below each chat; click for a breakdown,
+  account limits, and available credit information.
 - Answer approvals and questions inline, or stop a running turn.
 - Find attention states, unread activity, and jump to the latest output without losing your place.
 - Restore open panels, widths, and unsent drafts after a browser reload.
@@ -46,6 +49,11 @@ resumed here have live controls.
 
 Models and effort choices come from your installed runtime. Account and workspace policy still
 apply. A listed model is a catalog entry; a completed turn confirms inference access.
+
+Token counts update from Codex events while a chat runs, with no extra model requests. Saved-chat
+snapshots refresh every 30 seconds. Billing and account reads are cached and shared for a minute;
+background refresh pauses when the browser tab is hidden. Cost estimates come directly from Codex
+when available and are labeled as estimates. Missing figures appear as unreported, not zero.
 
 ## Keyboard
 

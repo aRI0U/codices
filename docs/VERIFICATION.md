@@ -65,7 +65,7 @@ without a native picker, the built-in browser remains available.
 The production bundle is served by the installed `io.codices.local` launch agent on loopback port
 4310. Its health endpoint reports ready. After installing the service, the read-only runtime check
 again found four models and 259 saved chats, and Chrome opened saved transcripts in separate columns
-without browser errors. The full verification task passes **38 tests**. Development startup and the
+without browser errors. The full verification task passes **52 tests**. Development startup and the
 Vite API proxy were also checked against the actual local runtime.
 
 ## Compact interface update
@@ -80,3 +80,21 @@ registry confirms VS Code is installed.
 
 The updated production service passed the read-only runtime check again. The service installer now
 waits through launchd’s transient label-release window when replacing a running service.
+
+## Document links and usage
+
+The browser suite checks explicit Markdown links, file URLs, inline-code paths, and bare HTML
+mentions; clicks route to the correct chat and document, external links stay external, missing files
+show a useful error, and page load never launches a document. Native launch tests use a recording
+launcher rather than opening the user’s browser. Tests validate real path resolution, spaces,
+query/fragment preservation, line suffixes, invalid targets, and argument safety.
+
+Usage checks cover cumulative snapshot replacement, last-request separation, missing-field handling,
+UTF-8/truncated rollout tails, bounded and cached file reads, RPC request coalescing, account
+credits, and backend-estimated USD/credits. Browser checks show counts and breakdowns, reported
+estimates, unknown costs without fabricated zeros, live updates scoped to the correct chat, and
+reload recovery. Token and billing reads do not run inference.
+
+A read-only probe of the installed runtime confirmed existing-chat token snapshots, per-thread
+backend estimates, and ChatGPT Business account limits. Account spend-control strings have no
+documented currency unit in this protocol, so the UI displays their reported remaining percentage.

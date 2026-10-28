@@ -1,4 +1,5 @@
 import type {
+  BillingSummary,
   Bootstrap,
   ChatProfile,
   Effort,
@@ -6,13 +7,22 @@ import type {
   PendingRequest,
   ServerEvent,
   Thread,
+  ThreadBilling,
   ThreadDetail,
   ThreadSummary,
+  ThreadTokenUsage,
+  ThreadUsageResponse,
   Turn,
 } from "../shared/types.ts";
 import type { Config } from "./config.ts";
 import { CodexRpc, type RpcMessage } from "./rpc.ts";
 import { ProfileStore } from "./store.ts";
+import {
+  normalizeBilling,
+  normalizeThreadBilling,
+  normalizeTokenUsage,
+  RolloutUsageReader,
+} from "./usage.ts";
 
 export class HttpError extends Error {
   constructor(public status: number, message: string, public code?: string) {
@@ -41,6 +51,13 @@ export class Bridge {
   listeners = new Set<(event: ServerEvent) => void>();
   #starting: Promise<void> | null = null;
   #locks = new Set<string>();
+  #threadPaths = new Map<string, string>();
+  #tokenUsage = new Map<string, ThreadTokenUsage>();
+  #rolloutUsage = new RolloutUsageReader();
+  #billingCache: { value: BillingSummary; expires: number } | null = null;
+  #billingPending: Promise<BillingSummary> | null = null;
+  #threadBillingCache = new Map<string, { value: ThreadBilling | null; expires: number }>();
+  #threadBillingPending = new Map<string, Promise<ThreadBilling | null>>();
 
   constructor(public config: Config, rpc = new CodexRpc()) {
     this.rpc = rpc;
@@ -50,6 +67,9 @@ export class Bridge {
       this.status = { status: "error", error: error.message };
       this.managed.clear();
       this.requests.clear();
+      this.#tokenUsage.clear();
+      this.#billingCache = null;
+      this.#threadBillingCache.clear();
       this.emit({ type: "connection", ...this.status });
     };
   }
@@ -78,6 +98,9 @@ export class Bridge {
       ]);
       this.models = models.data;
       this.account = account.account;
+      // A new runtime/account must not inherit cached estimates from the prior connection.
+      this.#billingCache = null;
+      this.#threadBillingCache.clear();
       this.status = { status: "ready", version: info.userAgent };
     } catch (error) {
       this.status = {
@@ -126,6 +149,22 @@ export class Bridge {
       this.requests.set(request.id, request);
       this.emit({ type: "request", request });
       return;
+    }
+    if (message.method === "thread/tokenUsage/updated" && typeof params.threadId === "string") {
+      const usage = normalizeTokenUsage(params.tokenUsage);
+      if (usage) this.#tokenUsage.set(params.threadId, usage);
+    }
+    if (message.method === "account/rateLimits/updated") {
+      const value = normalizeBilling(params, this.account);
+      // A notification lacks ordinaryUsageAllowed; retain only the last explicit answer.
+      value.ordinaryUsageAllowed = this.#billingCache?.value.ordinaryUsageAllowed ?? null;
+      this.#billingCache = { value, expires: Date.now() + 60000 };
+    }
+    if (message.method === "thread/started") {
+      const thread = params.thread as (Thread & { path?: string | null }) | undefined;
+      if (thread?.id && typeof thread.path === "string") {
+        this.#threadPaths.set(thread.id, thread.path);
+      }
     }
     if (message.method === "serverRequest/resolved") {
       for (const [id, request] of this.requests) {
@@ -182,12 +221,80 @@ export class Bridge {
       threadId: id,
       includeTurns: true,
     });
+    const path = (result.thread as Thread & { path?: string | null }).path;
+    if (typeof path === "string") this.#threadPaths.set(id, path);
     return {
       thread: result.thread,
       profile: this.profile(result.thread),
       mode: this.managed.has(id) ? "managed" : "external",
       requests: [...this.requests.values()].filter((r) => r.threadId === id),
     };
+  }
+  /** Token counts are local/live; billing reads share a one-minute cache and never run inference. */
+  async usage(id: string): Promise<ThreadUsageResponse> {
+    this.ready();
+    let tokenUsage = this.managed.has(id) ? this.#tokenUsage.get(id) ?? null : null;
+    if (!tokenUsage) {
+      let path = this.#threadPaths.get(id);
+      if (!path) {
+        const result = await this.rpc.call<{ thread: Thread & { path?: string | null } }>(
+          "thread/read",
+          {
+            threadId: id,
+            includeTurns: false,
+          },
+        );
+        if (typeof result.thread.path === "string") {
+          path = result.thread.path;
+          this.#threadPaths.set(id, path);
+        }
+      }
+      tokenUsage = await this.#rolloutUsage.read(path);
+    }
+    const billing = await this.#readThreadBilling(id);
+    return { tokenUsage, billing };
+  }
+  async billing(): Promise<BillingSummary> {
+    this.ready();
+    if (this.#billingCache && this.#billingCache.expires > Date.now()) {
+      return this.#billingCache.value;
+    }
+    if (this.#billingPending) return await this.#billingPending;
+    this.#billingPending = (async () => {
+      let value: BillingSummary;
+      try {
+        const result = await this.rpc.call("account/rateLimits/read", {
+          excludeResetCreditDetails: true,
+        }, 15000);
+        value = normalizeBilling(result, this.account);
+      } catch {
+        value = normalizeBilling(null, this.account);
+      }
+      this.#billingCache = { value, expires: Date.now() + 60000 };
+      return value;
+    })().finally(() => {
+      this.#billingPending = null;
+    });
+    return await this.#billingPending;
+  }
+  async #readThreadBilling(id: string): Promise<ThreadBilling | null> {
+    const cached = this.#threadBillingCache.get(id);
+    if (cached && cached.expires > Date.now()) return cached.value;
+    const pending = this.#threadBillingPending.get(id);
+    if (pending) return await pending;
+    const read = (async () => {
+      let value: ThreadBilling | null = null;
+      try {
+        value = normalizeThreadBilling(
+          await this.rpc.call("account/usage/read", { threadId: id }, 15000),
+          id,
+        );
+      } catch { /* This optional route is not present or entitled in every runtime. */ }
+      this.#threadBillingCache.set(id, { value, expires: Date.now() + 60000 });
+      return value;
+    })().finally(() => this.#threadBillingPending.delete(id));
+    this.#threadBillingPending.set(id, read);
+    return await read;
   }
   validateProfile(body: Record<string, unknown>, previous: ChatProfile): ChatProfile {
     let model = body.model === undefined ? previous.model : body.model;

@@ -1709,3 +1709,171 @@ select option {
     scroll-behavior: auto !important;
   }
 }
+
+/* Open document references directly; no document content shares the app origin. */
+.local-html-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: inherit;
+}
+.local-html-link:hover {
+  color: var(--ink);
+}
+.local-html-link code {
+  color: inherit;
+}
+.html-link-error {
+  display: block;
+  margin: 3px 0;
+  color: var(--danger);
+  font-size: 10px;
+}
+
+/* Usage stays at the bottom; detailed accounting appears only when opened. */
+.usage-strip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 21px;
+  min-height: 21px;
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+}
+.usage-strip > button {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 0;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.usage-strip > button:hover, .usage-strip > button[aria-expanded="true"] {
+  color: var(--ink);
+}
+.usage-billing-button {
+  margin-left: auto;
+}
+.usage-popover {
+  position: absolute;
+  z-index: 40;
+  bottom: 25px;
+  left: 4px;
+  width: 320px;
+  max-width: calc(100% - 8px);
+  max-height: min(480px, calc(100dvh - 85px));
+  overflow: auto;
+  padding: 10px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--ink);
+  box-shadow: 0 5px 24px var(--shadow);
+  font-size: 11px;
+}
+.usage-popover-heading {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-bottom: 7px;
+}
+.usage-popover-heading > strong {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 550;
+}
+.usage-breakdown {
+  margin: 0;
+}
+.usage-breakdown > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+}
+.usage-breakdown dt {
+  color: var(--muted);
+}
+.usage-breakdown dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.usage-breakdown .usage-subset dt {
+  padding-left: 9px;
+  color: var(--faint);
+}
+.usage-note {
+  font-size: 10px;
+  line-height: 1.55;
+  color: var(--muted);
+  margin: 8px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+.usage-warning {
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--warning);
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+}
+.quota-window {
+  margin-top: 8px;
+}
+.quota-window > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.quota-window strong {
+  font-weight: 500;
+}
+.quota-window progress {
+  width: 100%;
+  height: 4px;
+  display: block;
+  margin: 5px 0;
+  accent-color: var(--accent);
+}
+.quota-window small {
+  font-size: 9px;
+  color: var(--muted);
+}
+.billing-models {
+  margin-top: 8px;
+}
+.billing-models > summary {
+  font-size: 10px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.billing-models > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 10px;
+  margin-top: 4px;
+}
+.billing-models > div > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.billing-models > div > span:last-child {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

@@ -80,3 +80,65 @@ export type ServerEvent =
   | { type: "requestResolved"; id: string }
   | { type: "connection"; status: string; error?: string }
   | { type: "threadsChanged" };
+
+/** Counts reported by Codex. Missing fields stay unknown rather than becoming zero. */
+export interface TokenUsageBreakdown {
+  totalTokens: number | null;
+  inputTokens: number | null;
+  cachedInputTokens: number | null;
+  cacheWriteInputTokens: number | null;
+  outputTokens: number | null;
+  reasoningOutputTokens: number | null;
+}
+export interface ThreadTokenUsage {
+  total: TokenUsageBreakdown;
+  last: TokenUsageBreakdown;
+  modelContextWindow: number | null;
+}
+export interface ThreadBillingGroup {
+  model: string | null;
+  reasoningEffort: string | null;
+  speed: string | null;
+  estimatedUsageCreditsMicros: string | null;
+  netNewInputTokens: number | null;
+  cachedInputTokens: number | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+}
+/** Runtime estimates, not an invoice. Micros are strings so integer precision is preserved. */
+export interface ThreadBilling {
+  estimatedUsageCreditsMicros: string | null;
+  estimatedUsageUsdMicros: string | null;
+  groups: ThreadBillingGroup[];
+}
+export interface ThreadUsageResponse {
+  tokenUsage: ThreadTokenUsage | null;
+  billing: ThreadBilling | null;
+}
+export interface RateLimitWindow {
+  usedPercent: number;
+  windowDurationMins: number | null;
+  resetsAt: number | null;
+}
+export interface CreditsSnapshot {
+  hasCredits: boolean;
+  unlimited: boolean;
+  balance: string | null;
+}
+export interface SpendControlLimitSnapshot {
+  limit: string;
+  used: string;
+  remainingPercent: number;
+  resetsAt: number;
+}
+export interface BillingSummary {
+  authType: string | null;
+  planType: string | null;
+  available: boolean;
+  primary: RateLimitWindow | null;
+  secondary: RateLimitWindow | null;
+  credits: CreditsSnapshot | null;
+  individualLimit: SpendControlLimitSnapshot | null;
+  ordinaryUsageAllowed: boolean | null;
+}

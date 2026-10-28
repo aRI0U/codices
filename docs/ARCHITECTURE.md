@@ -84,3 +84,35 @@ for both dark and light modes.
 The explicit `POST /api/open-vscode` action validates and canonicalizes an existing directory before
 passing it as one argument to the operating system’s editor launcher. It never uses shell text.
 Loading history and creating chats do not invoke the editor.
+
+## HTML documents
+
+A small Markdown transform links local HTML mentions in prose and inline code, while explicit links
+and file-change paths use the same click handler. Fenced source code remains literal. Remote web
+links keep their normal navigation behavior. The explicit POST action looks up the thread’s actual
+cwd without resuming it, resolves the document against that folder, validates a real HTML file, and
+passes its encoded file URL to the native browser launcher as one argument. Files are never served
+on the Codices origin; relative CSS, scripts, and images resolve beside the document as usual.
+
+## Token usage and billing
+
+Live `thread/tokenUsage/updated` snapshots replace cumulative totals. Existing chats use a bounded
+read of the last 2 MiB of their server-returned rollout path, extracting only the latest token-count
+record. Size/mtime caching and coalescing avoid rereading unchanged files. No transcript text is
+retained in that cache. Missing counts remain unknown. Cached input is a subset of input, and
+reasoning output is a subset of output, so the interface does not double-count either.
+
+The installed runtime supports `account/usage/read` with a thread ID and returns estimated usage
+credits and optional USD in micros. These backend estimates supply the cost display; Codices does
+not calculate costs from a model rate table. Account limits and credit details come from
+`account/rateLimits/read`. Both optional routes fail independently of the main chat connection. RPC
+reads coalesce and cache for 60 seconds, including unavailable responses.
+
+The browser consumes existing live events without extra model calls, refreshes saved snapshots every
+30 seconds and managed snapshots every minute while visible, and refreshes after completion. Account
+details are fetched on demand and refreshed each minute while open. Billing estimates may lag live
+token counts and are distinct from an invoice. All telemetry calls are reads.
+
+Protocol and billing semantics follow the
+[official app-server documentation](https://learn.chatgpt.com/docs/app-server) and
+[ChatGPT Work usage and cost](https://learn.chatgpt.com/docs/enterprise/chatgpt-work-usage-and-cost).

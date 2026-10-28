@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { extname, join, resolve } from "node:path";
 import { Browser } from "../scripts/browser.ts";
 import type {
+  BillingSummary,
   Bootstrap,
   ChatProfile,
   PendingRequest,
   ServerEvent,
   Thread,
   ThreadDetail,
+  ThreadTokenUsage,
   Turn,
 } from "../src/shared/types.ts";
 
@@ -45,6 +47,11 @@ const history: Turn[] = Array.from({ length: 18 }, (_, index) => ({
     },
   ],
 }));
+history.at(-1)!.items.at(-1)!.text +=
+  "\n\n[Open report](reports/result.html) and `reports/inline.html`. " +
+  "Also inspect reports/bare.html or [Local file](file:///tmp/projects/alpha/file.html). " +
+  "[Missing report](reports/missing.html). " +
+  "[External report](https://example.invalid/report.html).\n\n```text\nreports/not-a-link.html\n```";
 const threads: Record<string, Thread> = {
   alpha: fixture("alpha", "Authentication refresh", history),
   beta: fixture("beta", "Query planner cleanup", [{
@@ -87,6 +94,56 @@ const bootstrap: Bootstrap = {
       description: reasoningEffort,
     })),
   })),
+};
+const usage: Record<string, ThreadTokenUsage> = {
+  alpha: {
+    total: {
+      totalTokens: 14000,
+      inputTokens: 12000,
+      cachedInputTokens: 3000,
+      cacheWriteInputTokens: 0,
+      outputTokens: 2000,
+      reasoningOutputTokens: 500,
+    },
+    last: {
+      totalTokens: 5000,
+      inputTokens: 4000,
+      cachedInputTokens: 1000,
+      cacheWriteInputTokens: 0,
+      outputTokens: 1000,
+      reasoningOutputTokens: 250,
+    },
+    modelContextWindow: 200000,
+  },
+  beta: {
+    total: {
+      totalTokens: 2200,
+      inputTokens: 2000,
+      cachedInputTokens: 0,
+      cacheWriteInputTokens: 0,
+      outputTokens: 200,
+      reasoningOutputTokens: 50,
+    },
+    last: {
+      totalTokens: 2200,
+      inputTokens: 2000,
+      cachedInputTokens: 0,
+      cacheWriteInputTokens: 0,
+      outputTokens: 200,
+      reasoningOutputTokens: 50,
+    },
+    modelContextWindow: 200000,
+  },
+};
+const billingSummary: BillingSummary = {
+  authType: "chatgpt",
+  planType: "business",
+  available: true,
+  primary: { usedPercent: 18, windowDurationMins: 300, resetsAt: now + 3600 },
+  secondary: { usedPercent: 27, windowDurationMins: 10080, resetsAt: now + 86400 },
+  credits: { hasCredits: true, unlimited: false, balance: "42.5" },
+  individualLimit: null,
+  ordinaryUsageAllowed: true,
 };
 const requests = new Map<string, PendingRequest>();
 const received: { path: string; body: Record<string, unknown> }[] = [];
@@ -139,6 +196,16 @@ const server = Deno.serve(
       });
     }
     if (path === "/api/bootstrap") return json(bootstrap);
+    if (path === "/api/billing") return json(billingSummary);
+    const usageRequest = path.match(/^\/api\/threads\/([^/]+)\/usage$/);
+    if (request.method === "GET" && usageRequest) {
+      return json({
+        tokenUsage: usage[usageRequest[1]] ?? null,
+        billing: usageRequest[1] === "beta"
+          ? { estimatedUsageCreditsMicros: "240000", estimatedUsageUsdMicros: "120000", groups: [] }
+          : null,
+      });
+    }
     if (path === "/api/threads" && request.method === "GET") {
       return json({
         data: Object.values(threads),
@@ -158,6 +225,11 @@ const server = Deno.serve(
       received.push({ path, body });
       if (path === "/api/folder-picker") return json({ path: "/tmp/projects/new-project" });
       if (path === "/api/open-vscode") return json({ ok: true });
+      if (path === "/api/open-html") {
+        return String(body.path).includes("missing.html")
+          ? json({ error: "HTML file was not found." }, 404)
+          : json({ ok: true });
+      }
       if (path === "/api/threads") {
         const id = ++createdCount === 1 ? "gamma" : `gamma${createdCount}`;
         const thread = fixture(id, String(body.title || "New conversation"), []);
@@ -266,6 +338,144 @@ try {
     "Existing beta transcript was not rendered",
   );
   console.log("✓ Existing chats open in separate columns with their real fixture history");
+
+  assert.equal(
+    received.filter((entry) => entry.path === "/api/open-html").length,
+    0,
+    "Reading a transcript must never open HTML files automatically",
+  );
+  for (
+    const reference of [
+      "reports/result.html",
+      "reports/inline.html",
+      "reports/bare.html",
+      "file:///tmp/projects/alpha/file.html",
+    ]
+  ) {
+    const link =
+      `[data-testid="chat-pane-alpha"] [data-testid="local-html-link"][data-path="${reference}"]`;
+    await browser.waitFor(
+      `document.querySelector(${JSON.stringify(link)})`,
+      `HTML reference should be clickable: ${reference}`,
+    );
+    await browser.click(link);
+    for (
+      let attempt = 0;
+      attempt < 100 &&
+      !received.some((entry) => entry.path === "/api/open-html" && entry.body.path === reference);
+      attempt++
+    ) await new Promise((resolve) => setTimeout(resolve, 20));
+    const opened = received.find((entry) =>
+      entry.path === "/api/open-html" && entry.body.path === reference
+    );
+    assert.equal(opened?.body.threadId, "alpha", "Local HTML opens relative to the matching chat");
+  }
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector('[data-testid="chat-pane-alpha"] a[href="https://example.invalid/report.html"]')?.target`,
+    ),
+    "_blank",
+    "External HTML URLs should retain normal browser link behavior",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector('[data-testid="local-html-link"][data-path="reports/not-a-link.html"]')`,
+    ),
+    null,
+    "Fenced code must not turn sample HTML paths into open actions",
+  );
+  await browser.click(
+    '[data-testid="chat-pane-alpha"] [data-testid="local-html-link"][data-path="reports/missing.html"]',
+  );
+  await browser.waitFor(
+    visible("HTML file was not found."),
+    "Failed HTML opens should show an actionable error",
+  );
+  assert.equal(received.filter((entry) => entry.path === "/api/open-html").length, 5);
+  console.log("✓ Local HTML markdown, inline-code, and prose references open only when clicked");
+
+  await browser.waitFor(
+    `document.querySelector('[data-testid="usage-strip-alpha"]')?.innerText.includes('14K') && document.querySelector('[data-testid="usage-strip-beta"]')?.innerText.includes('$0.12')`,
+    "Bottom usage strips should hydrate saved token usage and runtime-provided cost estimates",
+  );
+  await browser.click('[aria-label="Token usage for alpha"]');
+  await browser.waitFor(
+    `document.querySelector('[data-testid="usage-details-alpha"]')`,
+    "Token breakdown did not open",
+  );
+  const tokenDetails = await browser.evaluate<string>(
+    `document.querySelector('[data-testid="usage-details-alpha"]').innerText`,
+  );
+  for (const value of ["14,000", "12,000", "3,000", "2,000", "500", "5,000", "200,000"]) {
+    assert.ok(tokenDetails.includes(value), `Token detail should show the reported count ${value}`);
+  }
+  for (
+    const label of [
+      "Total tokens",
+      "Input",
+      "Cached input",
+      "Output",
+      "Reasoning output",
+      "Last request",
+      "Context limit",
+    ]
+  ) {
+    assert.ok(tokenDetails.includes(label), `Token detail should explain ${label}`);
+  }
+  await browser.click('[aria-label="Token usage for alpha"]');
+  await browser.click('[aria-label="Billing for alpha"]');
+  await browser.waitFor(
+    `(() => { const text = document.querySelector('[data-testid="billing-details-alpha"]')?.innerText || ''; return text.includes('Cost not reported') && text.includes('ChatGPT Business') && text.includes('42.5'); })()`,
+    "Missing billing estimates should remain explicitly unknown",
+  );
+  const accountDetails = await browser.evaluate<string>(
+    `document.querySelector('[data-testid="billing-details-alpha"]').innerText`,
+  );
+  assert.ok(
+    accountDetails.includes("ChatGPT Business"),
+    "Billing should identify the actual account plan",
+  );
+  assert.ok(accountDetails.includes("42.5"), "Reported credit balance should be visible");
+  assert.ok(
+    !accountDetails.includes("$0.00"),
+    "Unknown cost must not become a fabricated zero charge",
+  );
+  await browser.click('[aria-label="Billing for alpha"]');
+  await browser.click('[aria-label="Billing for beta"]');
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-details-beta"]')?.innerText.includes('$0.12')`,
+    "Billing detail should display the runtime's estimated USD amount",
+  );
+  await browser.click('[aria-label="Billing for beta"]');
+  usage.alpha = {
+    ...usage.alpha,
+    total: {
+      ...usage.alpha.total,
+      totalTokens: 16000,
+      inputTokens: 13500,
+      outputTokens: 2500,
+      reasoningOutputTokens: 700,
+    },
+    last: { ...usage.alpha.last, totalTokens: 6000, inputTokens: 4500, outputTokens: 1500 },
+  };
+  notification("thread/tokenUsage/updated", {
+    threadId: "alpha",
+    turnId: "usage-update",
+    tokenUsage: usage.alpha,
+  });
+  await browser.waitFor(
+    `document.querySelector('[data-testid="usage-strip-alpha"]')?.innerText.includes('16K')`,
+    "Live token notifications should update the matching chat's bottom strip",
+  );
+  assert.ok(
+    !(await browser.evaluate<string>(
+      `document.querySelector('[data-testid="usage-strip-alpha"]').innerText`,
+    )).includes("30K"),
+    "Cumulative usage snapshots must replace previous totals, not add them again",
+  );
+  console.log(
+    "✓ Bottom usage shows token breakdowns, honest billing estimates, and live cumulative updates",
+  );
 
   const density = await browser.evaluate<{
     sidebar: number;
@@ -493,12 +703,26 @@ try {
   const sent = received.find((entry) => entry.path === "/api/threads/alpha/turns")!;
   assert.equal(sent.body.model, "model-b");
   assert.equal(sent.body.effort, "xhigh");
+  await browser.waitFor(
+    `document.querySelector('[data-testid="usage-strip-alpha"]')?.innerText.includes('16K')`,
+    "Reload should recover persisted token usage without double counting",
+  );
   console.log("✓ Reload restores panes and drafts; sends use the selected per-chat profile");
 
   await browser.click(testId("thread-entry-delta"));
   await browser.waitFor(
     `document.querySelector(${JSON.stringify(testId("chat-pane-delta"))})`,
     "A second conversation in the same folder should open another pane",
+  );
+  await browser.waitFor(
+    `document.querySelector('[data-testid="usage-strip-delta"]')`,
+    "New columns should retain a compact usage strip even when counts are unavailable",
+  );
+  assert.ok(
+    !(await browser.evaluate<string>(
+      `document.querySelector('[data-testid="usage-strip-delta"]').innerText`,
+    )).includes("0 tokens"),
+    "Unavailable usage must not be reported as zero tokens",
   );
   const alphaWorkspace = '[data-testid="workspace-group"][data-cwd="/tmp/projects/alpha"]';
   assert.equal(
@@ -595,6 +819,11 @@ try {
     "Creating chats must never launch an editor automatically",
   );
   console.log("✓ Folder-group shortcuts create chats in place without opening an editor");
+  assert.equal(
+    received.filter((entry) => entry.path === "/api/open-html").length,
+    5,
+    "Reloading, receiving events, changing settings, and creating chats must not open HTML files",
+  );
 
   // Let the new-pane focus scroll settle before capturing the initial workspace edge.
   await browser.evaluate(`new Promise((resolve) => setTimeout(() => {

@@ -225,6 +225,13 @@ export default function App() {
           )
         );
       } else if (event.type === "notification") {
+        if (
+          ["thread/tokenUsage/updated", "account/rateLimits/updated", "turn/completed"].includes(
+            event.method,
+          )
+        ) {
+          globalThis.dispatchEvent(new CustomEvent("codices:usage", { detail: event }));
+        }
         const threadId = String(event.params.threadId || "");
         if (!threadId) return;
         revisions.current[threadId] = (revisions.current[threadId] || 0) + 1;

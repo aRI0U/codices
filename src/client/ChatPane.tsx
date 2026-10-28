@@ -15,6 +15,7 @@ import { stateOf, titleOf } from "./events.ts";
 import { ago, errorText } from "./utils.ts";
 import ModelFields from "./ModelFields.tsx";
 import { RequestCard, Transcript } from "./Transcript.tsx";
+import UsageStrip from "./UsageStrip.tsx";
 
 const labels = {
   idle: "Ready",
@@ -415,6 +416,7 @@ export default function ChatPane({
           </div>
         </div>
       </div>
+      {detail && <UsageStrip id={id} external={detail.mode === "external"} />}
       <div
         className="pane-resize-handle"
         role="separator"
