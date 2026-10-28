@@ -14,7 +14,10 @@ bounded JSON, static path containment, SSE cleanup, and service-file quoting.
 `deno task test:browser` uses deterministic fixtures in an isolated Chrome profile. It checks
 existing conversations, multiple columns, per-chat settings, streaming, approvals/questions,
 independent scroll, drafts/layout persistence, folder selection, resizing, and useful errors.
-Fixtures live exclusively in the test runner; production has no sample conversations.
+Keyboard checks use real browser key events: Enter sends exactly once, Shift+Enter inserts a new
+line, and Enter during input-method composition does not send. Chat inputs also disable browser
+spelling corrections and automatic capitalization. Fixtures live exclusively in the test runner;
+production has no sample conversations.
 
 ## Installed runtime
 

@@ -370,17 +370,27 @@ export default function ChatPane({
             aria-label={`Message ${detail ? titleOf(detail.thread) : "Codex"}`}
             placeholder={working ? "Draft next message…" : "Message Codex…"}
             value={draft}
+            spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
+            autoComplete="off"
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              // Some input methods use keyCode 229 for the Enter that confirms composition.
+              if (
+                e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing &&
+                e.nativeEvent.keyCode !== 229
+              ) {
                 e.preventDefault();
-                send();
+                if (!e.repeat) send();
               }
             }}
             rows={2}
           />
           <div className="composer-bottom">
-            <span className="send-shortcut" title="Send message">⌘ ↵</span>
+            <span className="send-shortcut" title="Enter to send · Shift+Enter for a new line">
+              ↵ Send · ⇧↵ New line
+            </span>
             {working
               ? (
                 <button

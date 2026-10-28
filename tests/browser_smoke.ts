@@ -694,15 +694,80 @@ try {
     ),
     "Independent alpha draft",
   );
-  await browser.fill(testId("composer-alpha"), "Run verification");
-  await browser.click(testId("send-alpha"));
+  assert.deepEqual(
+    await browser.evaluate(`(() => {
+      const composer = document.querySelector('[data-testid="composer-alpha"]');
+      return {
+        spellcheck: composer.spellcheck,
+        autocorrect: composer.getAttribute("autocorrect"),
+        autocapitalize: composer.getAttribute("autocapitalize"),
+        autocomplete: composer.getAttribute("autocomplete"),
+      };
+    })()`),
+    { spellcheck: false, autocorrect: "off", autocapitalize: "off", autocomplete: "off" },
+    "Chat typing should disable browser spelling corrections and suggestions",
+  );
+  await browser.fill(testId("composer-alpha"), "Run");
+  const sendsBefore = received.filter((entry) => entry.path === "/api/threads/alpha/turns").length;
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    modifiers: 8,
+    text: "\r",
+  });
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    modifiers: 8,
+  });
+  await browser.send("Input.insertText", { text: "verification" });
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${JSON.stringify(testId("composer-alpha"))}).value`,
+    ),
+    "Run\nverification",
+    "Shift+Enter should insert a newline in the draft",
+  );
+  await browser.evaluate(
+    `document.querySelector('[data-testid="composer-alpha"]').dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", code:"Enter", isComposing:true, bubbles:true, cancelable:true}))`,
+  );
+  await browser.evaluate("new Promise((resolve) => setTimeout(resolve, 100))");
+  assert.equal(
+    received.filter((entry) => entry.path === "/api/threads/alpha/turns").length,
+    sendsBefore,
+    "Shift+Enter and Enter during IME composition must not send a message",
+  );
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    text: "\r",
+  });
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+  });
   await browser.waitFor(
     visible("Streamed verification passed."),
     "Sending a message did not show the streamed response",
   );
   const sent = received.find((entry) => entry.path === "/api/threads/alpha/turns")!;
+  assert.equal(sent.body.text, "Run\nverification");
   assert.equal(sent.body.model, "model-b");
   assert.equal(sent.body.effort, "xhigh");
+  assert.equal(
+    received.filter((entry) => entry.path === "/api/threads/alpha/turns").length,
+    sendsBefore + 1,
+    "Enter should send exactly one message",
+  );
+  console.log("✓ Enter sends; Shift+Enter adds a line; IME and browser corrections stay safe");
   await browser.waitFor(
     `document.querySelector('[data-testid="usage-strip-alpha"]')?.innerText.includes('16K')`,
     "Reload should recover persisted token usage without double counting",

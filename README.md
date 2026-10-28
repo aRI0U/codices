@@ -60,10 +60,13 @@ when available and are labeled as estimates. Missing figures appear as unreporte
 | Shortcut           | Action                                    |
 | ------------------ | ----------------------------------------- |
 | ⌘/Ctrl 1–8         | Focus a column                            |
-| ⌘/Ctrl Enter       | Send in the focused column                |
+| Enter              | Send in the focused column                |
+| Shift Enter        | Insert a new line                         |
 | ⌘/Ctrl N           | Open new-chat launcher                    |
 | ⌘/Ctrl W           | Close focused column, preserving the chat |
 | ⌘/Ctrl Shift A / R | Approve / reject its pending approval     |
+
+Chat inputs disable spellcheck, autocorrect, and automatic capitalization.
 
 ## Local deployment
 

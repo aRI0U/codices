@@ -618,7 +618,8 @@ export default function App() {
             </div>
             {[
               ["Focus a chat", "⌘ 1 – 8"],
-              ["Send a message", "⌘ ↵"],
+              ["Send a message", "↵"],
+              ["New line", "⇧ ↵"],
               ["New chat", "⌘ N"],
               ["Close focused column", "⌘ W"],
               ["Approve request", "⌘ ⇧ A"],
