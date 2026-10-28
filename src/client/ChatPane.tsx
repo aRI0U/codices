@@ -338,6 +338,14 @@ export default function ChatPane({
         <div
           className="pane-transcript"
           ref={scrollRef}
+          onLoadCapture={() => {
+            if (atBottom.current) {
+              requestAnimationFrame(() => {
+                const scroll = scrollRef.current;
+                if (scroll) scroll.scrollTop = scroll.scrollHeight;
+              });
+            }
+          }}
           onScroll={() => {
             const scroll = scrollRef.current;
             if (!scroll) return;

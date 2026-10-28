@@ -52,6 +52,44 @@ history.at(-1)!.items.at(-1)!.text +=
   "Also inspect reports/bare.html or [Local file](file:///tmp/projects/alpha/file.html). " +
   "[Missing report](reports/missing.html). " +
   "[External report](https://example.invalid/report.html).\n\n```text\nreports/not-a-link.html\n```";
+const tinyPngBase64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGNgaPj/n+FEyn8AEp0EqkKrMxMAAAAASUVORK5CYII=";
+const tinyPng = Uint8Array.from(atob(tinyPngBase64), (character) => character.charCodeAt(0));
+const svgPlot = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">' +
+  '<defs><path id="plot-bar" d="M0 0h16v16H0z"/></defs>' +
+  "<style>.plot-bar { fill: rgb(255,0,0); }</style>" +
+  '<use href="#plot-bar" x="2" y="2" class="plot-bar"/></svg>';
+history.at(-1)!.items.push(
+  { id: "saved-image-view", type: "imageView", path: "plots/saved.png" },
+  { id: "saved-svg-view", type: "imageView", path: "plots/vector.svg" },
+  {
+    id: "markdown-image-answer",
+    type: "agentMessage",
+    text: "Here is the saved plot:\n\n![Saved plot](plots/markdown.png)",
+  },
+  {
+    id: "saved-user-image",
+    type: "userMessage",
+    content: [
+      { type: "text", text: "Plot reference attached." },
+      { type: "localImage", path: "plots/input.png" },
+    ],
+  },
+  {
+    id: "saved-tool-image",
+    type: "mcpToolCall",
+    server: "plot-test",
+    tool: "render",
+    status: "completed",
+    result: {
+      content: [
+        { type: "text", text: "The plot finished rendering." },
+        { type: "image", data: tinyPngBase64, mimeType: "image/png" },
+      ],
+    },
+  },
+  { id: "missing-image-view", type: "imageView", path: "plots/missing.png" },
+);
 const threads: Record<string, Thread> = {
   alpha: fixture("alpha", "Authentication refresh", history),
   beta: fixture("beta", "Query planner cleanup", [{
@@ -150,6 +188,10 @@ const received: { path: string; body: Record<string, unknown> }[] = [];
 let createdCount = 0;
 let turnCount = 0;
 let finishBeforeNextSteer = false;
+let missingImageAvailable = false;
+let streamedImageGate: Promise<void> | undefined;
+let releaseStreamedImage: (() => void) | undefined;
+const imageRequests: { threadId: string; itemId: string; index: string; retry: string }[] = [];
 const clients = new Set<ReadableStreamDefaultController<Uint8Array>>();
 const encoder = new TextEncoder();
 function emit(event: ServerEvent) {
@@ -180,7 +222,8 @@ const abort = new AbortController();
 const server = Deno.serve(
   { hostname: "127.0.0.1", port: 0, signal: abort.signal, onListen() {} },
   async (request) => {
-    const path = new URL(request.url).pathname;
+    const url = new URL(request.url);
+    const path = url.pathname;
     if (path === "/api/events") {
       let active: ReadableStreamDefaultController<Uint8Array>;
       const stream = new ReadableStream<Uint8Array>({
@@ -199,6 +242,28 @@ const server = Deno.serve(
     }
     if (path === "/api/bootstrap") return json(bootstrap);
     if (path === "/api/billing") return json(billingSummary);
+    const imageRequest = path.match(/^\/api\/threads\/([^/]+)\/images$/);
+    if (request.method === "GET" && imageRequest) {
+      const threadId = imageRequest[1];
+      const itemId = url.searchParams.get("itemId") || "";
+      const index = url.searchParams.get("index") || "";
+      imageRequests.push({ threadId, itemId, index, retry: url.searchParams.get("retry") || "" });
+      const item = threads[threadId]?.turns.flatMap((turn) => turn.items).find((item) =>
+        item.id === itemId
+      );
+      if (!item || index !== "0" || (itemId === "missing-image-view" && !missingImageAvailable)) {
+        return json({ error: "Image file was not found." }, 404);
+      }
+      if (itemId === "streamed-image-view") await streamedImageGate;
+      return new Response(itemId === "saved-svg-view" ? svgPlot : tinyPng, {
+        headers: {
+          "content-type": itemId === "saved-svg-view" ? "image/svg+xml" : "image/png",
+          "cache-control": "no-store",
+          "content-security-policy":
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        },
+      });
+    }
     const usageRequest = path.match(/^\/api\/threads\/([^/]+)\/usage$/);
     if (request.method === "GET" && usageRequest) {
       return json({
@@ -344,6 +409,32 @@ const server = Deno.serve(
 
 const testId = (id: string) => `[data-testid="${id}"]`;
 const visible = (text: string) => `document.body.innerText.includes(${JSON.stringify(text)})`;
+const inlineImage = (itemId: string) =>
+  `[data-testid="chat-pane-alpha"] [data-testid="inline-image"][data-item-id="${itemId}"]`;
+async function loadInlineImage(browser: Browser, itemId: string) {
+  const selector = inlineImage(itemId);
+  await browser.waitFor(
+    `document.querySelector(${JSON.stringify(selector)})`,
+    `The saved or streamed image should render inline: ${itemId}`,
+  );
+  await browser.evaluate(
+    `document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:"center"})`,
+  );
+  await browser.waitFor(
+    `(() => { const image = document.querySelector(${
+      JSON.stringify(`${selector} [data-testid="inline-image-preview"]`)
+    }); return image?.complete && image.naturalWidth > 0; })()`,
+    `The browser should decode the actual inline image: ${itemId}`,
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${JSON.stringify(selector)}).closest('details:not([open])') === null`,
+    ),
+    true,
+    "Plot previews should be visible without expanding a tool row",
+  );
+  return selector;
+}
 async function dragHeader(
   browser: Browser,
   sourceSelector: string,
@@ -405,6 +496,172 @@ try {
     "Existing beta transcript was not rendered",
   );
   console.log("✓ Existing chats open in separate columns with their real fixture history");
+
+  for (
+    const itemId of [
+      "saved-image-view",
+      "saved-svg-view",
+      "markdown-image-answer",
+      "saved-user-image",
+      "saved-tool-image",
+    ]
+  ) await loadInlineImage(browser, itemId);
+  const vectorImage = await loadInlineImage(browser, "saved-svg-view");
+  const plotPixel = await browser.evaluate<number[]>(`(() => {
+    const image = document.querySelector(${
+    JSON.stringify(`${vectorImage} [data-testid="inline-image-preview"]`)
+  });
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 20;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    return [...context.getImageData(10, 10, 1, 1).data];
+  })()`);
+  assert.deepEqual(
+    plotPixel,
+    [255, 0, 0, 255],
+    "SVG plots should render inline styles and internal defs/use under the image security policy",
+  );
+  const markdownImage = await loadInlineImage(browser, "markdown-image-answer");
+  const markdownPreview = `${markdownImage} [data-testid="inline-image-preview"]`;
+  await browser.evaluate(
+    `void (window.__codicesMarkdownImage = document.querySelector(${
+      JSON.stringify(markdownPreview)
+    }))`,
+  );
+  const markdownRequestsBeforeDelta = imageRequests.filter((request) =>
+    request.itemId === "markdown-image-answer"
+  ).length;
+  const markdownDelta = "\n\nThe answer continues without reloading its plot.";
+  const markdownTurn = threads.alpha.turns.at(-1)!;
+  markdownTurn.items.find((item) => item.id === "markdown-image-answer")!.text += markdownDelta;
+  notification("item/agentMessage/delta", {
+    threadId: "alpha",
+    turnId: markdownTurn.id,
+    itemId: "markdown-image-answer",
+    delta: markdownDelta,
+  });
+  await browser.waitFor(
+    visible("The answer continues without reloading its plot."),
+    "The Markdown image message should continue streaming text",
+  );
+  await browser.evaluate("new Promise((resolve) => setTimeout(resolve, 100))");
+  assert.equal(
+    await browser.evaluate(`(() => {
+      const image = document.querySelector(${JSON.stringify(markdownPreview)});
+      return image === window.__codicesMarkdownImage && image.naturalWidth > 0;
+    })()`),
+    true,
+    "Streaming more text in an image message should preserve the decoded image DOM node",
+  );
+  assert.equal(
+    imageRequests.filter((request) => request.itemId === "markdown-image-answer").length,
+    markdownRequestsBeforeDelta,
+    "Streaming more text should not refetch a previously decoded Markdown image",
+  );
+  await browser.evaluate("delete window.__codicesMarkdownImage");
+  const savedImage = await loadInlineImage(browser, "saved-image-view");
+  await browser.click(`${savedImage} button[aria-label^="Enlarge "]`);
+  await browser.waitFor(
+    `document.querySelector('[data-testid="image-viewer"][open]') && document.querySelector('[data-testid="image-viewer-image"]')?.naturalWidth > 0`,
+    "Clicking an inline plot should open a larger in-app image viewer",
+  );
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Escape",
+    code: "Escape",
+    windowsVirtualKeyCode: 27,
+  });
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Escape",
+    code: "Escape",
+    windowsVirtualKeyCode: 27,
+  });
+  await browser.waitFor(
+    `!document.querySelector('[data-testid="image-viewer"][open]')`,
+    "Escape should close the enlarged image viewer",
+  );
+  const missingImage = inlineImage("missing-image-view");
+  await browser.evaluate(
+    `document.querySelector(${JSON.stringify(missingImage)}).scrollIntoView({block:"center"})`,
+  );
+  await browser.waitFor(
+    `document.querySelector(${
+      JSON.stringify(missingImage)
+    })?.innerText.includes('Image unavailable')`,
+    "A missing plot should explain why no preview is available",
+  );
+  missingImageAvailable = true;
+  await browser.click(`${missingImage} [aria-label="Retry image"]`);
+  await loadInlineImage(browser, "missing-image-view");
+  assert.ok(
+    imageRequests.some((request) => request.itemId === "missing-image-view" && request.retry),
+    "Retrying a missing image should perform a fresh request",
+  );
+  const imageTurn = threads.alpha.turns.at(-1)!;
+  const streamedImage = {
+    id: "streamed-image-view",
+    type: "imageView",
+    path: "plots/live.png",
+  };
+  streamedImageGate = new Promise((resolve) => {
+    releaseStreamedImage = resolve;
+  });
+  await browser.evaluate(`(() => {
+    const scroller = document.querySelector('[data-testid="chat-pane-alpha"] .pane-transcript');
+    scroller.scrollTop = scroller.scrollHeight;
+    scroller.dispatchEvent(new Event('scroll'));
+  })()`);
+  imageTurn.items.push(streamedImage);
+  notification("item/completed", {
+    threadId: "alpha",
+    turnId: imageTurn.id,
+    item: streamedImage,
+  });
+  for (
+    let attempt = 0;
+    attempt < 100 && !imageRequests.some((request) => request.itemId === streamedImage.id);
+    attempt++
+  ) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(
+    imageRequests.some((request) => request.itemId === streamedImage.id),
+    "A streamed plot should start loading while the reader follows the latest output",
+  );
+  await browser.evaluate(
+    "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+  );
+  const readingPosition = await browser.evaluate<number>(`(() => {
+    const scroller = document.querySelector('[data-testid="chat-pane-alpha"] .pane-transcript');
+    scroller.scrollTop = 80;
+    scroller.dispatchEvent(new Event('scroll'));
+    return scroller.scrollTop;
+  })()`);
+  releaseStreamedImage!();
+  await browser.waitFor(
+    `(() => { const image = document.querySelector(${
+      JSON.stringify(`${inlineImage(streamedImage.id)} [data-testid="inline-image-preview"]`)
+    }); return image?.complete && image.naturalWidth > 0; })()`,
+    "The streamed image should finish decoding after the reader scrolls to earlier messages",
+  );
+  await browser.evaluate(
+    "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+  );
+  assert.equal(
+    await browser.evaluate<number>(
+      `document.querySelector('[data-testid="chat-pane-alpha"] .pane-transcript').scrollTop`,
+    ),
+    readingPosition,
+    "A plot finishing loading must not jump a reader away from earlier messages",
+  );
+  await loadInlineImage(browser, streamedImage.id);
+  assert.ok(imageRequests.length >= 7, "Inline previews should request and decode image content");
+  assert.ok(
+    imageRequests.every((request) => request.threadId === "alpha" && request.index === "0"),
+  );
+  assert.equal(received.filter((entry) => entry.path === "/api/open-vscode").length, 0);
+  assert.equal(received.filter((entry) => entry.path === "/api/open-html").length, 0);
+  console.log("✓ Saved and streamed plots render inline, enlarge in-app, and retry missing files");
 
   assert.equal(
     received.filter((entry) => entry.path === "/api/open-html").length,
@@ -1165,6 +1422,7 @@ try {
   assert.deepEqual(browser.errors, [], "Browser should have no uncaught runtime errors");
   console.log("Browser smoke checks passed. Screenshot: /tmp/codices-browser-smoke.png");
 } finally {
+  releaseStreamedImage?.();
   await browser?.close();
   for (const controller of clients) {
     try {

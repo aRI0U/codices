@@ -1,5 +1,15 @@
-import { Fragment, memo, type ReactNode, useMemo, useState } from "react";
-import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import {
+  type ComponentProps,
+  createContext,
+  Fragment,
+  memo,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+} from "react";
+import ReactMarkdown, { type Components, defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   ArrowUp,
@@ -16,14 +26,84 @@ import {
   X,
 } from "lucide-react";
 import type { PendingRequest, Thread, TranscriptItem } from "../shared/types.ts";
+import { getItemImages } from "../shared/images.ts";
 import { post } from "./api.ts";
 import { isLocalHtmlReference, remarkLocalHtmlLinks, splitHtmlReferences } from "./html-links.ts";
+import InlineImage, { type ImageSelection, ImageViewer } from "./InlineImage.tsx";
+
+type ItemImage = ReturnType<typeof getItemImages>[number];
+type ImageContext = {
+  itemId: string;
+  images: ItemImage[];
+  onEnlarge: (image: ImageSelection) => void;
+};
+
+function remoteImage(source: string): boolean {
+  return /^(?:https?:)?\/\//i.test(source);
+}
+
+function imageIndex(images: ItemImage[], source: string): number {
+  const decoded = (value: string) => {
+    try {
+      return decodeURI(value);
+    } catch {
+      return value;
+    }
+  };
+  // Markdown's HTML conversion percent-encodes spaces and non-ASCII path characters.
+  return images.findIndex((image) =>
+    image.source === source || decoded(image.source) === decoded(source)
+  );
+}
+
+function AttachmentImages({ threadId, itemId, images, onEnlarge }: ImageContext & {
+  threadId: string;
+}) {
+  return (
+    <>
+      {images.map((image, index) =>
+        image.kind !== "attachment" ? null : remoteImage(image.source)
+          ? (
+            <a
+              key={`${index}:${image.source}`}
+              href={image.source}
+              target="_blank"
+              rel="noreferrer"
+              className="attachment-link"
+            >
+              ↗ {image.alt || "View image attachment"}
+            </a>
+          )
+          : (
+            <InlineImage
+              key={`${index}:${image.source}`}
+              threadId={threadId}
+              itemId={itemId}
+              index={index}
+              alt={image.alt}
+              onEnlarge={onEnlarge}
+            />
+          )
+      )}
+    </>
+  );
+}
 
 function stringify(value: unknown): string {
   if (value == null) return "";
-  if (typeof value === "string") return value;
+  if (typeof value === "string") {
+    return /^data:image\//i.test(value) ? "[Image displayed above]" : value;
+  }
   try {
-    return JSON.stringify(value, null, 2);
+    return JSON.stringify(value, (_key, entry) => {
+      if (entry && typeof entry === "object" && entry.type === "image") {
+        return { type: "image", note: "Image displayed above" };
+      }
+      if (typeof entry === "string" && /^data:image\//i.test(entry)) {
+        return "[Image displayed above]";
+      }
+      return entry;
+    }, 2);
   } catch {
     return String(value);
   }
@@ -88,44 +168,94 @@ function LocalHtmlText({ text, threadId }: { text: string; threadId: string }) {
   );
 }
 
-const Markdown = memo(function Markdown({ text, threadId }: { text: string; threadId: string }) {
+const MarkdownContext = createContext<{ threadId: string; images: ImageContext } | null>(null);
+
+function useMarkdownContext() {
+  const context = useContext(MarkdownContext);
+  if (!context) throw new Error("Markdown context is missing");
+  return context;
+}
+
+function MarkdownAnchor({ children, href }: ComponentProps<"a">) {
+  const { threadId } = useMarkdownContext();
+  return !href
+    ? <span>{children}</span>
+    : isLocalHtmlReference(href)
+    ? <LocalHtmlLink reference={href} threadId={threadId}>{children}</LocalHtmlLink>
+    : <a href={href} target="_blank" rel="noreferrer">{children}</a>;
+}
+
+function MarkdownImage({ src, alt }: ComponentProps<"img">) {
+  const { threadId, images: imageContext } = useMarkdownContext();
+  if (typeof src !== "string") return <span>{alt || "Image attachment"}</span>;
+  if (remoteImage(src)) {
+    return (
+      <a href={src} target="_blank" rel="noreferrer" className="attachment-link">
+        ↗ {alt || "View image attachment"}
+      </a>
+    );
+  }
+  const index = imageIndex(imageContext.images, src);
+  return index < 0 ? <span>{alt || "Image attachment"}</span> : (
+    <InlineImage
+      key={src}
+      threadId={threadId}
+      itemId={imageContext.itemId}
+      index={index}
+      alt={alt || imageContext.images[index].alt}
+      onEnlarge={imageContext.onEnlarge}
+    />
+  );
+}
+
+function MarkdownCode({ children }: ComponentProps<"pre">) {
   return (
-    <div className="markdown">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkLocalHtmlLinks]}
-        urlTransform={(url) => isLocalHtmlReference(url) ? url : defaultUrlTransform(url)}
-        components={{
-          a: ({ children, href }) =>
-            !href
-              ? <span>{children}</span>
-              : isLocalHtmlReference(href)
-              ? <LocalHtmlLink reference={href} threadId={threadId}>{children}</LocalHtmlLink>
-              : <a href={href} target="_blank" rel="noreferrer">{children}</a>,
-          img: ({ src, alt }) => (
-            <a
-              href={typeof src === "string" ? src : undefined}
-              target="_blank"
-              rel="noreferrer"
-              className="attachment-link"
-            >
-              ↗ {alt || "View image attachment"}
-            </a>
-          ),
-          pre: ({ children }) => (
-            <div className="code-block">
-              <pre>{children}</pre>
-            </div>
-          ),
-        }}
-      >
-        {text}
-      </ReactMarkdown>
+    <div className="code-block">
+      <pre>{children}</pre>
     </div>
+  );
+}
+
+// Stable component identities preserve decoded images while later text streams into a message.
+const markdownComponents: Components = {
+  a: MarkdownAnchor,
+  img: MarkdownImage,
+  pre: MarkdownCode,
+};
+const markdownPlugins = [remarkGfm, remarkLocalHtmlLinks];
+
+const Markdown = memo(function Markdown(
+  { text, threadId, imageContext }: {
+    text: string;
+    threadId: string;
+    imageContext: ImageContext;
+  },
+) {
+  const context = useMemo(() => ({ threadId, images: imageContext }), [threadId, imageContext]);
+  return (
+    <MarkdownContext.Provider value={context}>
+      <div className="markdown">
+        <ReactMarkdown
+          remarkPlugins={markdownPlugins}
+          urlTransform={(url, key) =>
+            (key === "src" && imageIndex(imageContext.images, url) >= 0) ||
+              isLocalHtmlReference(url)
+              ? url
+              : defaultUrlTransform(url)}
+          components={markdownComponents}
+        >
+          {text}
+        </ReactMarkdown>
+      </div>
+    </MarkdownContext.Provider>
   );
 });
 
 export function Transcript({ thread }: { thread: Thread }) {
   const [limit, setLimit] = useState(80);
+  const [image, setImage] = useState<ImageSelection | null>(null);
+  const enlarge = useCallback((image: ImageSelection) => setImage(image), []);
+  const closeImage = useCallback(() => setImage(null), []);
   const entries = useMemo(() =>
     thread.turns.flatMap((turn) => [
       ...turn.items.map((item) => ({ key: `${turn.id}:${item.id}`, item, error: "" })),
@@ -162,7 +292,7 @@ export function Transcript({ thread }: { thread: Thread }) {
       )}
       {visible.map((entry) =>
         entry.item
-          ? <ItemView key={entry.key} item={entry.item} threadId={thread.id} />
+          ? <ItemView key={entry.key} item={entry.item} threadId={thread.id} onEnlarge={enlarge} />
           : (
             <div key={entry.key} className="transcript-error">
               <CircleHelp size={14} />
@@ -170,21 +300,37 @@ export function Transcript({ thread }: { thread: Thread }) {
             </div>
           )
       )}
+      <ImageViewer image={image} onClose={closeImage} />
     </div>
   );
 }
 
 const ItemView = memo(
-  function ItemView({ item, threadId }: { item: TranscriptItem; threadId: string }) {
+  function ItemView({ item, threadId, onEnlarge }: {
+    item: TranscriptItem;
+    threadId: string;
+    onEnlarge: (image: ImageSelection) => void;
+  }) {
     const [copied, setCopied] = useState(false);
     const [expanded, setExpanded] = useState(false);
+    const images = useMemo(() => getItemImages(item), [item]);
+    const imageContext: ImageContext = useMemo(
+      () => ({ itemId: item.id, images, onEnlarge }),
+      [item.id, images, onEnlarge],
+    );
+    const attachments = <AttachmentImages threadId={threadId} {...imageContext} />;
+    if (item.type === "imageView") {
+      return (
+        <div className="image-message">
+          {images.length
+            ? attachments
+            : <span className="tool-muted">Image unavailable in this saved conversation.</span>}
+        </div>
+      );
+    }
     if (item.type === "userMessage") {
       const text = item.content?.map((c) =>
-        c.text || (c.type.toLowerCase().includes("image")
-          ? "[Image attachment]"
-          : c.type === "skill"
-          ? `[Skill: ${c.name || "attached"}]`
-          : "")
+        c.text || (c.type === "skill" ? `[Skill: ${c.name || "attached"}]` : "")
       ).filter(Boolean).join("\n") || item.text || "";
       return (
         <div className="message user-message">
@@ -197,7 +343,12 @@ const ItemView = memo(
               text.length > 3000 && !expanded ? "message-clipped" : ""
             }`}
           >
-            <Markdown text={expanded ? text : text.slice(0, 3000)} threadId={threadId} />
+            <Markdown
+              text={expanded ? text : text.slice(0, 3000)}
+              threadId={threadId}
+              imageContext={imageContext}
+            />
+            {attachments}
           </div>
           {text.length > 3000 && (
             <button
@@ -241,7 +392,7 @@ const ItemView = memo(
               {copied ? <Check size={12} /> : <Copy size={12} />}
             </button>
           </div>
-          <Markdown text={item.text} threadId={threadId} />
+          <Markdown text={item.text} threadId={threadId} imageContext={imageContext} />
         </div>
       );
     }
@@ -253,7 +404,11 @@ const ItemView = memo(
             <span className="thinking-symbol">✳</span>Thinking<ChevronRight size={12} />
           </summary>
           <div>
-            <Markdown text={item.summary.join("\n\n")} threadId={threadId} />
+            <Markdown
+              text={item.summary.join("\n\n")}
+              threadId={threadId}
+              imageContext={imageContext}
+            />
           </div>
         </details>
       );
@@ -330,7 +485,7 @@ const ItemView = memo(
       return (
         <div className="plan-block">
           <span className="plan-label">PLAN</span>
-          <Markdown text={item.text || ""} threadId={threadId} />
+          <Markdown text={item.text || ""} threadId={threadId} imageContext={imageContext} />
         </div>
       );
     }
@@ -370,19 +525,22 @@ const ItemView = memo(
     const output = item.output || item.result || item.contentItems || item.error || item.prompt ||
       item.review || item.arguments;
     return (
-      <details className="tool-block">
-        <summary>
-          <span className="tool-icon">
-            {item.type === "collabAgentToolCall" ? <Users size={13} /> : <Terminal size={13} />}
-          </span>
-          <span className="tool-title">{label}</span>
-          {item.status === "inProgress" && <LoaderCircle size={12} className="spin" />}
-          <ChevronRight size={12} className="tool-chevron" />
-        </summary>
-        <div className="tool-body">
-          <pre>{clip(stringify(output) || "Activity recorded in this conversation.")}</pre>
-        </div>
-      </details>
+      <>
+        {attachments}
+        <details className="tool-block">
+          <summary>
+            <span className="tool-icon">
+              {item.type === "collabAgentToolCall" ? <Users size={13} /> : <Terminal size={13} />}
+            </span>
+            <span className="tool-title">{label}</span>
+            {item.status === "inProgress" && <LoaderCircle size={12} className="spin" />}
+            <ChevronRight size={12} className="tool-chevron" />
+          </summary>
+          <div className="tool-body">
+            <pre>{clip(stringify(output) || "Activity recorded in this conversation.")}</pre>
+          </div>
+        </details>
+      </>
     );
   },
 );

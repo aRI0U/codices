@@ -951,6 +951,123 @@ code, pre {
 .attachment-link {
   font-size: 11px;
 }
+.image-message {
+  margin: 6px 0 12px;
+}
+.inline-image {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  margin: 6px 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--code);
+}
+.inline-image-button {
+  display: block;
+  position: relative;
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  cursor: zoom-in;
+}
+.inline-image-button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.inline-image-button img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 380px;
+  height: auto;
+  object-fit: contain;
+  margin: 0 auto;
+  background: #fff;
+}
+.inline-image-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 10px;
+}
+.inline-image-expand {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  padding: 3px;
+  box-sizing: content-box;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--ink);
+  background: var(--surface);
+  opacity: 0;
+}
+.inline-image-button:hover .inline-image-expand,
+.inline-image-button:focus-visible .inline-image-expand {
+  opacity: 1;
+}
+.inline-image-caption {
+  display: block;
+  overflow: hidden;
+  padding: 3px 6px;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.inline-image-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.image-viewer {
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.image-viewer::backdrop {
+  background: rgb(0 0 0 / 75%);
+}
+.image-viewer-content {
+  padding: 8px;
+}
+.image-viewer-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.image-viewer-heading > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.image-viewer img {
+  display: block;
+  max-width: calc(100vw - 50px);
+  max-height: calc(100vh - 90px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  margin: auto;
+  background: #fff;
+}
 .earlier-messages {
   display: flex;
   align-items: center;

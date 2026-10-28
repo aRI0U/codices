@@ -12,8 +12,10 @@ import type {
   ThreadSummary,
   ThreadTokenUsage,
   ThreadUsageResponse,
+  TranscriptItem,
   Turn,
 } from "../shared/types.ts";
+import { getItemImages, type TranscriptImage } from "../shared/images.ts";
 import type { Config } from "./config.ts";
 import { CodexRpc, type RpcMessage } from "./rpc.ts";
 import { ProfileStore } from "./store.ts";
@@ -58,6 +60,12 @@ export class Bridge {
   #billingPending: Promise<BillingSummary> | null = null;
   #threadBillingCache = new Map<string, { value: ThreadBilling | null; expires: number }>();
   #threadBillingPending = new Map<string, Promise<ThreadBilling | null>>();
+  #imageItems = new Map<string, { images: TranscriptImage[]; cwd?: string; revision: number }>();
+  #imageChars = 0;
+  #imageRevision = 0;
+  #threadCwds = new Map<string, string>();
+  #imageLoads = new Map<string, Promise<ThreadDetail>>();
+  #imageText = new Map<string, string>();
 
   constructor(public config: Config, rpc = new CodexRpc()) {
     this.rpc = rpc;
@@ -70,6 +78,7 @@ export class Bridge {
       this.#tokenUsage.clear();
       this.#billingCache = null;
       this.#threadBillingCache.clear();
+      this.#clearImages();
       this.emit({ type: "connection", ...this.status });
     };
   }
@@ -101,6 +110,7 @@ export class Bridge {
       // A new runtime/account must not inherit cached estimates from the prior connection.
       this.#billingCache = null;
       this.#threadBillingCache.clear();
+      this.#clearImages();
       this.status = { status: "ready", version: info.userAgent };
     } catch (error) {
       this.status = {
@@ -165,6 +175,46 @@ export class Bridge {
       if (thread?.id && typeof thread.path === "string") {
         this.#threadPaths.set(thread.id, thread.path);
       }
+      if (thread?.id && typeof thread.cwd === "string") this.#threadCwds.set(thread.id, thread.cwd);
+    }
+    if (
+      ["item/started", "item/completed"].includes(message.method) &&
+      typeof params.threadId === "string"
+    ) {
+      const item = params.item as TranscriptItem | undefined;
+      if (item?.id && typeof item.type === "string") {
+        this.#rememberImages(params.threadId, item, undefined, ++this.#imageRevision);
+        const key = `${params.threadId}\0${item.id}`;
+        if (message.method === "item/started" && item.type === "agentMessage") {
+          this.#imageText.set(key, item.text ?? "");
+        } else if (message.method === "item/completed") this.#imageText.delete(key);
+      }
+    }
+    if (
+      message.method === "item/agentMessage/delta" && typeof params.threadId === "string" &&
+      typeof params.itemId === "string" && typeof params.delta === "string"
+    ) {
+      const key = `${params.threadId}\0${params.itemId}`;
+      const text = ((this.#imageText.get(key) ?? "") + params.delta).slice(0, 2 * 1024 * 1024);
+      this.#imageText.set(key, text);
+      // Ordinary deltas skip Markdown parsing; active buffers disappear at item/turn completion.
+      if (text.includes("![")) {
+        this.#rememberImages(
+          params.threadId,
+          {
+            id: params.itemId,
+            type: "agentMessage",
+            text,
+          },
+          undefined,
+          ++this.#imageRevision,
+        );
+      }
+      while (
+        this.#imageText.size > 128 ||
+        [...this.#imageText.values()].reduce((sum, value) => sum + value.length, 0) >
+          8 * 1024 * 1024
+      ) this.#imageText.delete(this.#imageText.keys().next().value!);
     }
     if (message.method === "serverRequest/resolved") {
       for (const [id, request] of this.requests) {
@@ -175,6 +225,9 @@ export class Bridge {
       }
     }
     if (message.method === "turn/completed") {
+      for (const key of this.#imageText.keys()) {
+        if (key.startsWith(`${params.threadId}\0`)) this.#imageText.delete(key);
+      }
       for (const [id, request] of this.requests) {
         if (request.threadId === params.threadId) {
           this.requests.delete(id);
@@ -217,18 +270,100 @@ export class Bridge {
   }
   async read(id: string): Promise<ThreadDetail> {
     this.ready();
+    const imageRevision = this.#imageRevision;
     const result = await this.rpc.call<{ thread: Thread }>("thread/read", {
       threadId: id,
       includeTurns: true,
     });
     const path = (result.thread as Thread & { path?: string | null }).path;
     if (typeof path === "string") this.#threadPaths.set(id, path);
+    this.#threadCwds.set(id, result.thread.cwd);
+    for (const turn of result.thread.turns) {
+      for (const item of turn.items) {
+        this.#rememberImages(id, item, result.thread.cwd, imageRevision);
+      }
+    }
     return {
       thread: result.thread,
       profile: this.profile(result.thread),
       mode: this.managed.has(id) ? "managed" : "external",
       requests: [...this.requests.values()].filter((r) => r.threadId === id),
     };
+  }
+  #clearImages() {
+    this.#imageItems.clear();
+    this.#imageChars = 0;
+    this.#threadCwds.clear();
+    this.#imageLoads.clear();
+    this.#imageText.clear();
+  }
+  #rememberImages(id: string, item: TranscriptItem, cwd?: string, revision = this.#imageRevision) {
+    const key = `${id}\0${item.id}`;
+    const previous = this.#imageItems.get(key);
+    if (previous && previous.revision > revision) return;
+    if (previous) {
+      this.#imageChars -= previous.images.reduce((sum, image) => sum + image.source.length, 0);
+      this.#imageItems.delete(key);
+    }
+    const images = getItemImages(item);
+    if (!images.length) return;
+    this.#imageItems.set(key, {
+      images,
+      cwd: cwd ?? this.#threadCwds.get(id),
+      revision,
+    });
+    this.#imageChars += images.reduce((sum, image) => sum + image.source.length, 0);
+    // Cache image references only, with a budget for embedded data; never retain whole transcripts.
+    while (this.#imageItems.size > 512 || this.#imageChars > 64 * 1024 * 1024) {
+      const oldestKey = this.#imageItems.keys().next().value!;
+      const oldest = this.#imageItems.get(oldestKey)!;
+      this.#imageItems.delete(oldestKey);
+      this.#imageChars -= oldest.images.reduce((sum, image) => sum + image.source.length, 0);
+    }
+  }
+  /** Address an actual transcript image by item/index, never a client-supplied filesystem path. */
+  async imageSource(id: string, itemId: string, index: number) {
+    this.ready();
+    if (
+      !itemId || itemId.length > 300 || /[\0\r\n]/.test(itemId) || !Number.isInteger(index) ||
+      index < 0 || index >= 128
+    ) {
+      throw new HttpError(400, "Choose an image from this conversation.");
+    }
+    const key = `${id}\0${itemId}`;
+    let cached = this.#imageItems.get(key);
+    if (!cached) {
+      let pending = this.#imageLoads.get(id);
+      if (!pending) {
+        pending = this.read(id).finally(() => this.#imageLoads.delete(id));
+        this.#imageLoads.set(id, pending);
+      }
+      const detail = await pending;
+      cached = this.#imageItems.get(key);
+      if (!cached) {
+        const item = detail.thread.turns.flatMap((turn) => turn.items).find((entry) =>
+          entry.id === itemId
+        );
+        if (!item) throw new HttpError(404, "This image is not part of this conversation.");
+        this.#rememberImages(id, item, detail.thread.cwd);
+        cached = this.#imageItems.get(key);
+      }
+    }
+    const image = cached?.images[index];
+    if (!image) throw new HttpError(404, "This image is not part of this conversation.");
+    if (!cached!.cwd) cached!.cwd = this.#threadCwds.get(id);
+    if (!cached!.cwd) {
+      const { thread } = await this.rpc.call<{ thread: { cwd: string } }>("thread/read", {
+        threadId: id,
+        includeTurns: false,
+      });
+      this.#threadCwds.set(id, thread.cwd);
+      cached!.cwd = thread.cwd;
+    }
+    // Promote to the end of the bounded cache while the image is being viewed.
+    this.#imageItems.delete(key);
+    this.#imageItems.set(key, cached!);
+    return { ...image, cwd: cached!.cwd! };
   }
   /** Token counts are local/live; billing reads share a one-minute cache and never run inference. */
   async usage(id: string): Promise<ThreadUsageResponse> {

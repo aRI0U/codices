@@ -68,7 +68,7 @@ without a native picker, the built-in browser remains available.
 The production bundle is served by the installed `io.codices.local` launch agent on loopback port
 4310. Its health endpoint reports ready. After installing the service, the read-only runtime check
 again found four models and 259 saved chats, and Chrome opened saved transcripts in separate columns
-without browser errors. The full verification task passes **63 tests**. Development startup and the
+without browser errors. The full verification task passes **72 tests**. Development startup and the
 Vite API proxy were also checked against the actual local runtime.
 
 ## Compact interface update
@@ -120,3 +120,17 @@ Unit checks cover moves within exact folders, whole-folder moves, insertion dire
 panel identity and widths, and invalid targets. Browser checks exercise drag events on the actual
 headers: chats move within folders, folders move as groups, invalid and external drops do nothing,
 drafts and focus stay intact, order survives reload, and number shortcuts use the reordered layout.
+
+## Inline images
+
+Image tests cover saved and live references, Markdown syntax, attachments and tool data, file
+resolution, missing and invalid images, size limits, SVG isolation, cold-read coalescing, and newer
+live items racing an older saved snapshot. Image requests never resume or start a conversation.
+
+Browser checks decode real PNG bytes for saved plots, Markdown figures, user attachments, tool
+results, and newly streamed image views. They cover enlargement and Escape, missing-file retry,
+preserving an earlier reading position while an image loads, and keeping decoded images mounted
+without refetching them when unrelated text continues streaming.
+
+A read-only check against an existing saved conversation served its actual plot bytes, decoded the
+plot inline, and opened the enlarged view inside Codices without browser exceptions.

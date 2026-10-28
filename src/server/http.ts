@@ -3,6 +3,7 @@ import { Bridge, HttpError } from "./bridge.ts";
 import { listFolders, nativeFolderPicker } from "./folders.ts";
 import { openInVSCode } from "./editor.ts";
 import { openHtmlDocument } from "./html.ts";
+import { imageResponse, readImage } from "./images.ts";
 import { json, jsonBody, SECURITY_HEADERS, validateRequest } from "./security.ts";
 import { RpcError } from "./rpc.ts";
 import type { ServerEvent } from "../shared/types.ts";
@@ -66,12 +67,27 @@ export function createHandler(bridge: Bridge) {
         return json(await openHtmlDocument(body.path, thread.cwd, bridge.config.home));
       }
       const match = path.match(
-        /^\/api\/threads\/([a-zA-Z0-9_-]{1,200})(?:\/(profile|turns|steer|interrupt|rename|archive|usage))?$/,
+        /^\/api\/threads\/([a-zA-Z0-9_-]{1,200})(?:\/(profile|turns|steer|interrupt|rename|archive|usage|images))?$/,
       );
       if (match) {
         const [, id, action] = match;
         if (request.method === "GET" && !action) return json(await bridge.read(id));
         if (request.method === "GET" && action === "usage") return json(await bridge.usage(id));
+        if (["GET", "HEAD"].includes(request.method) && action === "images") {
+          const itemId = url.searchParams.get("itemId") ?? "";
+          const index = url.searchParams.get("index") ?? "";
+          if (!/^\d{1,3}$/.test(index)) {
+            throw new HttpError(400, "Choose an image from this conversation.");
+          }
+          const image = await bridge.imageSource(id, itemId, Number(index));
+          const loaded = await readImage(
+            image.source,
+            image.cwd,
+            bridge.config.home,
+            image.kind === "markdown",
+          );
+          return imageResponse(loaded, request.method === "HEAD");
+        }
         if (request.method === "PATCH" && action === "profile") {
           return json(await bridge.setProfile(id, await jsonBody(request)));
         }

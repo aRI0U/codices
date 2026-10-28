@@ -35,6 +35,7 @@ the production service before starting development on the same API port.
 - Set model and thinking level per chat. Reopening a chat restores its profile.
 - Read streaming responses, expandable tool calls, terminal output, and file diffs.
 - Click mentioned HTML files to open them in your default browser, including relative file paths.
+- See plots and image attachments inline; click an image to enlarge it inside Codices.
 - See token totals and Codex-reported billing estimates below each chat; click for a breakdown,
   account limits, and available credit information.
 - Answer approvals and questions inline, or stop a running turn.

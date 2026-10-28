@@ -106,6 +106,20 @@ cwd without resuming it, resolves the document against that folder, validates a 
 passes its encoded file URL to the native browser launcher as one argument. Files are never served
 on the Codices origin; relative CSS, scripts, and images resolve beside the document as usual.
 
+## Inline images
+
+Image-view tools, local image attachments, embedded tool images, and Markdown figures render in the
+transcript. Previews load lazily, fit the chat width, and open in a native dialog for a larger view.
+Missing files show a retry action. Image loads keep following the bottom only when the reader was
+already there.
+
+A shared extractor identifies explicit image sources in each item. The image endpoint accepts a
+thread ID, item ID, and image index; it never accepts a filesystem path from the browser. Saved
+history and live item events populate a bounded reference cache without resuming conversations. The
+reader accepts local image files or embedded image data, checks their format and size, and serves at
+most 32 MiB. SVG responses use a sandboxed content policy so opening an image document cannot
+execute scripts. Remote images remain external links.
+
 ## Token usage and billing
 
 Live `thread/tokenUsage/updated` snapshots replace cumulative totals. Existing chats use a bounded

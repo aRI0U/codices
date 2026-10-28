@@ -11,7 +11,9 @@
     "@vitejs/plugin-react": "npm:@vitejs/plugin-react@5.0.4",
     "lucide-react": "npm:lucide-react@0.548.0",
     "react-markdown": "npm:react-markdown@10.1.0",
-    "remark-gfm": "npm:remark-gfm@4.0.1"
+    "remark-gfm": "npm:remark-gfm@4.0.1",
+    "remark-parse": "npm:remark-parse@11.0.0",
+    "unified": "npm:unified@11.0.5"
   },
   "tasks": {
     "dev": "deno run -A scripts/dev.ts",
