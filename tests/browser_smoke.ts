@@ -56,10 +56,20 @@ const threads: Record<string, Thread> = {
       text: "Existing beta conversation is visible.",
     }],
   }]),
+  delta: {
+    ...fixture("delta", "Authentication audit", []),
+    cwd: "/tmp/projects/alpha",
+  },
+  shadow: {
+    ...fixture("shadow", "Separate alpha checkout", []),
+    cwd: "/tmp/other/alpha",
+  },
 };
 const profiles: Record<string, ChatProfile> = {
   alpha: { model: "model-a", effort: "high" },
   beta: { model: "model-a", effort: "low" },
+  delta: { model: "model-a", effort: "medium" },
+  shadow: { model: "model-b", effort: "high" },
 };
 const bootstrap: Bootstrap = {
   connection: { status: "ready", version: "test-runtime" },
@@ -80,6 +90,7 @@ const bootstrap: Bootstrap = {
 };
 const requests = new Map<string, PendingRequest>();
 const received: { path: string; body: Record<string, unknown> }[] = [];
+let createdCount = 0;
 const clients = new Set<ReadableStreamDefaultController<Uint8Array>>();
 const encoder = new TextEncoder();
 function emit(event: ServerEvent) {
@@ -146,11 +157,13 @@ const server = Deno.serve(
       const body = await request.json() as Record<string, unknown>;
       received.push({ path, body });
       if (path === "/api/folder-picker") return json({ path: "/tmp/projects/new-project" });
+      if (path === "/api/open-vscode") return json({ ok: true });
       if (path === "/api/threads") {
-        const thread = fixture("gamma", String(body.title || "New conversation"), []);
+        const id = ++createdCount === 1 ? "gamma" : `gamma${createdCount}`;
+        const thread = fixture(id, String(body.title || "New conversation"), []);
         thread.cwd = String(body.cwd);
-        threads.gamma = thread;
-        profiles.gamma = {
+        threads[id] = thread;
+        profiles[id] = {
           model: body.model as string || null,
           effort: body.effort as ChatProfile["effort"] || null,
         };
@@ -253,6 +266,106 @@ try {
     "Existing beta transcript was not rendered",
   );
   console.log("✓ Existing chats open in separate columns with their real fixture history");
+
+  const density = await browser.evaluate<{
+    sidebar: number;
+    toolbar: boolean;
+    gap: number;
+    dark: boolean;
+    paneBackground: string;
+  }>(`(() => ({
+    sidebar: document.querySelector('.sidebar').getBoundingClientRect().width,
+    toolbar: !!document.querySelector('.workspace-toolbar'),
+    gap: parseFloat(getComputedStyle(document.querySelector('.panels-area')).columnGap) || 0,
+    dark: document.documentElement.dataset.theme === 'dark',
+    paneBackground: getComputedStyle(document.querySelector('.chat-pane')).backgroundColor
+  }))()`);
+  assert.ok(density.sidebar <= 220, `Sidebar should be compact; measured ${density.sidebar}px`);
+  assert.equal(density.toolbar, false, "No global toolbar should consume chat space");
+  assert.ok(density.gap <= 6, `Columns should sit close together; measured gap ${density.gap}px`);
+  assert.ok(density.dark, "The default theme should be dark");
+  assert.ok(
+    Number(density.paneBackground.match(/\d+/)?.[0]) < 90,
+    `Dark mode should style the actual chat surface: ${density.paneBackground}`,
+  );
+  assert.equal(received.filter((entry) => entry.path === "/api/open-vscode").length, 0);
+  console.log("✓ Compact dark layout removes the top toolbar and keeps the sidebar narrow");
+
+  const alphaHistoryGroup = '[data-testid="cwd-history-group"][data-cwd="/tmp/projects/alpha"]';
+  const otherAlphaHistoryGroup = '[data-testid="cwd-history-group"][data-cwd="/tmp/other/alpha"]';
+  await browser.waitFor(
+    `document.querySelector(${JSON.stringify(alphaHistoryGroup)}) && document.querySelector(${
+      JSON.stringify(otherAlphaHistoryGroup)
+    })`,
+    "Folder groups must distinguish exact paths even when their names match",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${
+        JSON.stringify(alphaHistoryGroup)
+      }).querySelectorAll('[data-testid^="thread-entry-"]').length`,
+    ),
+    2,
+    "Threads in the same working directory should share one history group",
+  );
+  const alphaToggle = '[data-testid="cwd-group-toggle"][data-cwd="/tmp/projects/alpha"]';
+  await browser.click(alphaToggle);
+  await browser.waitFor(
+    `!document.querySelector(${
+      JSON.stringify(testId("thread-entry-delta"))
+    })?.getClientRects().length`,
+    "Folder groups should collapse their chat list",
+  );
+  await browser.navigate(`http://127.0.0.1:${server.addr.port}`);
+  await browser.waitFor(
+    `document.querySelector(${JSON.stringify(alphaToggle)})`,
+    "Folder groups did not reload",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `!!document.querySelector(${
+        JSON.stringify(testId("thread-entry-delta"))
+      })?.getClientRects().length`,
+    ),
+    false,
+    "Collapsed folder groups should stay collapsed after reload",
+  );
+  await browser.click(alphaToggle);
+  await browser.waitFor(
+    `document.querySelector(${JSON.stringify(testId("thread-entry-delta"))})`,
+    "Folder group should expand again",
+  );
+  console.log("✓ Exact working directories group history and preserve collapsed groups");
+
+  await browser.click('[aria-label="Toggle color theme"]');
+  await browser.waitFor(
+    'document.documentElement.dataset.theme === "light"',
+    "Light theme toggle failed",
+  );
+  assert.ok(
+    await browser.evaluate<number>(
+      'Number(getComputedStyle(document.querySelector(".chat-pane")).backgroundColor.match(/\\d+/)?.[0])',
+    ) > 150,
+    "The light theme should update the actual chat surface",
+  );
+  await browser.screenshot("/tmp/codices-browser-light.png");
+  await browser.navigate(`http://127.0.0.1:${server.addr.port}`);
+  await browser.waitFor(
+    'document.documentElement.dataset.theme === "light"',
+    "Theme preference was lost after reload",
+  );
+  await browser.click('[aria-label="Toggle color theme"]');
+  await browser.waitFor(
+    'document.documentElement.dataset.theme === "dark"',
+    "Dark theme did not restore",
+  );
+  await browser.waitFor(
+    `document.querySelector(${
+      JSON.stringify(testId("model-select-alpha"))
+    }) && document.querySelector(${JSON.stringify(testId("model-select-beta"))})`,
+    "Saved chat columns did not restore after theme reload",
+  );
+  console.log("✓ Theme toggles between dark and light and persists across reloads");
 
   await browser.select(testId("model-select-alpha"), "model-b");
   await browser.waitFor(
@@ -382,6 +495,58 @@ try {
   assert.equal(sent.body.effort, "xhigh");
   console.log("✓ Reload restores panes and drafts; sends use the selected per-chat profile");
 
+  await browser.click(testId("thread-entry-delta"));
+  await browser.waitFor(
+    `document.querySelector(${JSON.stringify(testId("chat-pane-delta"))})`,
+    "A second conversation in the same folder should open another pane",
+  );
+  const alphaWorkspace = '[data-testid="workspace-group"][data-cwd="/tmp/projects/alpha"]';
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${
+        JSON.stringify(alphaWorkspace)
+      }).querySelectorAll('.chat-pane').length`,
+    ),
+    2,
+    "Open chats from the same directory should share a browser-style workspace group",
+  );
+  const adjacentGap = await browser.evaluate<number>(`(() => {
+    const a = document.querySelector('[data-testid="chat-pane-alpha"]').getBoundingClientRect();
+    const d = document.querySelector('[data-testid="chat-pane-delta"]').getBoundingClientRect();
+    return d.left - a.right;
+  })()`);
+  assert.ok(
+    adjacentGap >= 0 && adjacentGap <= 6,
+    `Related chats should be nearly adjacent; gap ${adjacentGap}px`,
+  );
+  await browser.click(testId("thread-entry-shadow"));
+  await browser.waitFor(
+    'document.querySelector(\'[data-testid="workspace-group"][data-cwd="/tmp/other/alpha"]\')',
+    "A folder with the same basename must form a separate open-chat group",
+  );
+  assert.equal(
+    await browser.evaluate("document.querySelectorAll('[data-testid=\"workspace-group\"]').length"),
+    3,
+  );
+  await browser.evaluate(
+    'window.dispatchEvent(new KeyboardEvent("keydown", {key:"3", metaKey:true, bubbles:true}))',
+  );
+  await browser.waitFor(
+    'document.activeElement?.id === "composer-beta"',
+    "Chat shortcuts should follow the grouped visual column order",
+  );
+  assert.equal(received.filter((entry) => entry.path === "/api/open-vscode").length, 0);
+  await browser.click(`${alphaWorkspace} [aria-label="Open in VS Code"]`);
+  for (
+    let attempt = 0;
+    attempt < 100 && !received.some((entry) => entry.path === "/api/open-vscode");
+    attempt++
+  ) await new Promise((resolve) => setTimeout(resolve, 20));
+  const openedEditor = received.filter((entry) => entry.path === "/api/open-vscode");
+  assert.equal(openedEditor.length, 1, "VS Code should open only after the explicit button click");
+  assert.equal(openedEditor[0].body.cwd, "/tmp/projects/alpha");
+  console.log("✓ Open panes group by exact folder; VS Code opens only on explicit action");
+
   await browser.click(testId("new-chat-button"));
   await browser.click(".native-picker");
   await browser.waitFor(
@@ -402,6 +567,40 @@ try {
   assert.equal(created.body.effort, "high");
   console.log("✓ New chats retain the chosen folder, model, and thinking level");
 
+  await browser.click('[data-testid="new-chat-in-folder"][data-cwd="/tmp/projects/alpha"]');
+  await browser.waitFor(
+    'document.querySelector("#new-folder")?.value === "/tmp/projects/alpha"',
+    "Starting a chat in an existing folder should prefill that exact directory",
+  );
+  await browser.fill("#new-title", "Another chat in alpha");
+  await browser.click(".start-chat-button");
+  await browser.waitFor(
+    `document.querySelector(${JSON.stringify(testId("chat-pane-gamma2"))})`,
+    "New chat in an existing workspace did not open",
+  );
+  const createdInFolder = received.filter((entry) => entry.path === "/api/threads").at(-1)!;
+  assert.equal(createdInFolder.body.cwd, "/tmp/projects/alpha");
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${
+        JSON.stringify(alphaWorkspace)
+      }).querySelectorAll('.chat-pane').length`,
+    ),
+    3,
+    "The new chat should join the existing folder group",
+  );
+  assert.equal(
+    received.filter((entry) => entry.path === "/api/open-vscode").length,
+    1,
+    "Creating chats must never launch an editor automatically",
+  );
+  console.log("✓ Folder-group shortcuts create chats in place without opening an editor");
+
+  // Let the new-pane focus scroll settle before capturing the initial workspace edge.
+  await browser.evaluate(`new Promise((resolve) => setTimeout(() => {
+    document.querySelector('.panels-area').scrollTo({left: 0, behavior: 'instant'});
+    requestAnimationFrame(resolve);
+  }, 120))`);
   await browser.screenshot("/tmp/codices-browser-smoke.png");
   assert.deepEqual(browser.errors, [], "Browser should have no uncaught runtime errors");
   console.log("Browser smoke checks passed. Screenshot: /tmp/codices-browser-smoke.png");

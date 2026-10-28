@@ -1,6 +1,7 @@
 import { extname, resolve, sep } from "node:path";
 import { Bridge, HttpError } from "./bridge.ts";
 import { listFolders, nativeFolderPicker } from "./folders.ts";
+import { openInVSCode } from "./editor.ts";
 import { json, jsonBody, SECURITY_HEADERS, validateRequest } from "./security.ts";
 import { RpcError } from "./rpc.ts";
 import type { ServerEvent } from "../shared/types.ts";
@@ -46,6 +47,9 @@ export function createHandler(bridge: Bridge) {
       if (request.method === "POST" && path === "/api/folder-picker") {
         await jsonBody(request);
         return json(await nativeFolderPicker());
+      }
+      if (request.method === "POST" && path === "/api/open-vscode") {
+        return json(await openInVSCode((await jsonBody(request)).cwd));
       }
       const match = path.match(
         /^\/api\/threads\/([a-zA-Z0-9_-]{1,200})(?:\/(profile|turns|interrupt|rename|archive))?$/,

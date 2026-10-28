@@ -72,3 +72,15 @@ A local user service matches the product: the runtime needs this machine's works
 history. A static cloud deployment would not have those resources. Launchd/systemd, loopback, an
 optional SSH tunnel, one compiled frontend directory, and no database service keep startup and
 updates reproducible.
+
+## Folder groups, appearance, and editor access
+
+Sidebar history and open columns group by the complete cwd string; shared basenames do not merge
+different folders. Labels include parent path context only when needed. Grouping keeps panel order
+within each folder and keyboard shortcuts follow the displayed order. Theme and collapsed-folder
+preferences are browser-local. Dark is the initial theme; all surfaces use shared semantic tokens
+for both dark and light modes.
+
+The explicit `POST /api/open-vscode` action validates and canonicalizes an existing directory before
+passing it as one argument to the operating system’s editor launcher. It never uses shell text.
+Loading history and creating chats do not invoke the editor.

@@ -17,16 +17,19 @@ deno task build
 deno task start
 ```
 
-Open **http://127.0.0.1:4310**. Your existing chats appear in the left sidebar. Search, browse
-archived chats, and open any conversation in a column. Use **New chat** to choose a folder and a
-per-chat execution profile.
+Open **http://127.0.0.1:4310**. Existing chats are grouped by their working folder in the narrow
+sidebar; open columns from the same folder stay together under a shared group label. Search or
+browse archived chats, use **+** beside a folder to start another chat there, or the top-left **+**
+to choose a different folder. Each chat keeps its own execution profile.
 
 For development, `deno task dev` starts the API on 4310 and Vite on **4311** with hot reload. Stop
 the production service before starting development on the same API port.
 
 ## What you can do
 
-- Open multiple existing or new chats in resizable columns; scroll each transcript independently.
+- Open resizable, adjacent chat columns grouped by folder; scroll each transcript independently.
+- Use dark mode by default or switch to light mode from the sidebar footer. The choice is saved.
+- Open a folder in VS Code from its group’s code button when needed; VS Code stays closed otherwise.
 - Start chats in a folder using the native picker or the built-in folder browser; see Git branch
   information.
 - Set model and thinking level per chat. Reopening a chat restores its profile.
@@ -81,9 +84,9 @@ docs/             Architecture, deployment, implementation evidence
 ```
 
 Codex owns transcripts and authentication in `CODEX_HOME` (normally `~/.codex`). Codices writes only
-per-thread profiles to `.data/profiles.json`; browser layout and drafts stay in localStorage.
-Neither is committed. No authentication tokens are read into the browser or copied into this
-repository.
+per-thread profiles to `.data/profiles.json`; browser layout, theme, collapsed folders, and drafts
+stay in localStorage. Neither is committed. No authentication tokens are read into the browser or
+copied into this repository.
 
 ## Verify
 

@@ -1,28 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ArrowRight,
-  BookOpen,
-  ChevronDown,
+  Bell,
+  Code2,
   Command,
-  Folder,
   FolderOpen,
-  LayoutPanelLeft,
   LoaderCircle,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
-  RefreshCw,
-  Search,
-  ShieldCheck,
-  SlidersHorizontal,
+  Sun,
   X,
 } from "lucide-react";
 import type { Bootstrap, ServerEvent, ThreadDetail, ThreadSummary } from "../shared/types.ts";
 import { api, post, readStorage, writeStorage } from "./api.ts";
-import { applyNotification, folderName, stateOf, titleOf } from "./events.ts";
-import { ago, errorText } from "./utils.ts";
+import { applyNotification, titleOf } from "./events.ts";
+import { errorText } from "./utils.ts";
 import ChatPane from "./ChatPane.tsx";
 import Launcher from "./Launcher.tsx";
+import ChatHistory from "./ChatHistory.tsx";
+import { groupByCwd, workspaceLabel } from "./groups.ts";
 
 type Panel = { id: string; width: number };
 
@@ -48,18 +45,46 @@ export default function App() {
   const [launcher, setLauncher] = useState(false);
   const [sidebar, setSidebar] = useState(() => globalThis.innerWidth >= 760);
   const [streamConnected, setStreamConnected] = useState(false);
-  const [attentionFirst, setAttentionFirst] = useState(false);
+  const [launcherFolder, setLauncherFolder] = useState<string | undefined>();
+  const [theme, setTheme] = useState<"dark" | "light">(() =>
+    readStorage<string>("theme", "dark") === "light" ? "light" : "dark"
+  );
   const [shortcuts, setShortcuts] = useState(false);
   const [notify, setNotify] = useState(false);
   const detailsRef = useRef(details);
   detailsRef.current = details;
   const panelsRef = useRef(panels);
-  panelsRef.current = panels;
+  const panelGroups = groupByCwd(
+    panels,
+    (panel) =>
+      details[panel.id]?.thread.cwd ?? threads.find((thread) => thread.id === panel.id)?.cwd ?? "",
+  );
+  const displayed = panelGroups.flatMap((group) => group.items);
+  panelsRef.current = displayed;
   const focusRef = useRef(focused);
   focusRef.current = focused;
   const revisions = useRef<Record<string, number>>({});
   const initialized = useRef(false);
   const listRequest = useRef(0);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    writeStorage("theme", theme);
+  }, [theme]);
+  const startNew = useCallback((cwd?: string) => {
+    setLauncherFolder(cwd);
+    setLauncher(true);
+  }, []);
+  useEffect(() => {
+    if (!launcher && !shortcuts) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setLauncher(false);
+        setShortcuts(false);
+      }
+    };
+    globalThis.addEventListener("keydown", escape);
+    return () => globalThis.removeEventListener("keydown", escape);
+  }, [launcher, shortcuts]);
   const openPanel = useCallback((id: string) => {
     setPanels((old) => old.some((p) => p.id === id) ? old : [...old, { id, width: 420 }]);
     setFocused(id);
@@ -253,8 +278,7 @@ export default function App() {
         }
       } else if (e.key.toLowerCase() === "n") {
         e.preventDefault();
-        setLauncher(true);
-        setSidebar(true);
+        startNew();
       } else if (e.key.toLowerCase() === "w" && focusRef.current) {
         e.preventDefault();
         closePanel(focusRef.current);
@@ -272,7 +296,7 @@ export default function App() {
     };
     globalThis.addEventListener("keydown", handler);
     return () => globalThis.removeEventListener("keydown", handler);
-  }, [openPanel, closePanel]);
+  }, [openPanel, closePanel, startNew]);
   const reconnect = async () => {
     setError("");
     try {
@@ -284,27 +308,30 @@ export default function App() {
       setError(errorText(e));
     }
   };
-  const active = panels.filter((p) => stateOf(details[p.id]) === "working").length;
-  const waiting = panels.filter((p) => stateOf(details[p.id]) === "waiting").length;
-  const displayed = attentionFirst
-    ? [...panels].sort((a, b) =>
-      Number(stateOf(details[b.id]) === "waiting") - Number(stateOf(details[a.id]) === "waiting")
-    )
-    : panels;
+  const openVSCode = async (cwd: string) => {
+    try {
+      await post("/open-vscode", { cwd });
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
   const ready = bootstrap?.connection.status === "ready";
   return (
     <div className="app-shell">
       {sidebar && (
         <aside className="sidebar">
-          <div className="brand">
-            <span className="brand-mark">
-              <span />
-              <span />
-              <span />
-            </span>
-            <span>
-              codices<span className="brand-period">.</span>
-            </span>
+          <div className="sidebar-header">
+            <span className="brand">codices</span>
+            <button
+              type="button"
+              className="icon-button"
+              data-testid="new-chat-button"
+              title="New chat in a chosen folder"
+              aria-label="New chat"
+              onClick={() => startNew()}
+            >
+              <Plus size={16} />
+            </button>
             <button
               type="button"
               className="icon-button sidebar-hide"
@@ -312,197 +339,70 @@ export default function App() {
               aria-label="Hide sidebar"
               onClick={() => setSidebar(false)}
             >
-              <PanelLeftClose size={16} />
+              <PanelLeftClose size={14} />
             </button>
           </div>
-          <div className="sidebar-intro">A little more room to think.</div>
-          <button
-            type="button"
-            className={`new-chat-button ${launcher ? "selected" : ""}`}
-            data-testid="new-chat-button"
-            onClick={() => setLauncher(!launcher)}
-          >
-            <Plus size={17} /> New chat <kbd>⌘ N</kbd>
-          </button>
-          <div className="sidebar-tabs">
-            <button
-              type="button"
-              className={!launcher ? "active" : ""}
-              onClick={() => setLauncher(false)}
-            >
-              <BookOpen size={13} /> Your chats
-            </button>
-            <button
-              type="button"
-              className={launcher ? "active" : ""}
-              onClick={() => setLauncher(true)}
-            >
-              <FolderOpen size={13} /> New workspace
-            </button>
-          </div>
-          {launcher
-            ? (
-              <Launcher
-                models={bootstrap?.models || []}
-                home={bootstrap?.home || ""}
-                ready={!!ready}
-                onCreated={(thread, prompt) => {
-                  setDetails((old) => ({
-                    ...old,
-                    [thread.id]: {
-                      thread,
-                      profile: { model: null, effort: null },
-                      mode: "managed",
-                      requests: [],
-                    },
-                  }));
-                  openPanel(thread.id);
-                  setLauncher(false);
-                  refreshThread(thread.id);
-                  refreshList();
-                  if (prompt.trim()) {
-                    post(`/threads/${thread.id}/turns`, { text: prompt }).catch((e) =>
-                      setError(errorText(e))
-                    );
-                  }
-                }}
-              />
-            )
-            : (
-              <>
-                <div className="history-controls">
-                  <label className="search-field">
-                    <Search size={15} />
-                    <input
-                      aria-label="Search chats"
-                      placeholder="Find a conversation…"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                    />
-                    {search && (
-                      <button
-                        type="button"
-                        aria-label="Clear search"
-                        onClick={() => setSearch("")}
-                      >
-                        <X size={12} />
-                      </button>
-                    )}
-                  </label>
-                  <div className="history-label">
-                    <span>{archived ? "ARCHIVED CHATS" : "RECENT CHATS"}</span>
-                    <div>
-                      <button
-                        type="button"
-                        className={archived ? "active" : ""}
-                        title={archived ? "Show recent chats" : "Show archived chats"}
-                        aria-label="Toggle archived chats"
-                        onClick={() => setArchived(!archived)}
-                      >
-                        <BookOpen size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        title="Refresh chats"
-                        aria-label="Refresh chats"
-                        onClick={() => refreshList()}
-                      >
-                        <RefreshCw size={13} className={loading ? "spin" : ""} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                <div className="thread-list">
-                  {listError && (
-                    <div className="sidebar-error">
-                      {listError}
-                      <button type="button" onClick={() => refreshList()}>Try again</button>
-                    </div>
-                  )}
-                  {loading && !threads.length && (
-                    <div className="list-placeholder">
-                      <LoaderCircle className="spin" size={18} /> Reading your chats…
-                    </div>
-                  )}
-                  {!loading && !threads.length && !listError && (
-                    <div className="list-placeholder">
-                      <Search size={20} />
-                      <strong>
-                        {search
-                          ? "No conversations found"
-                          : archived
-                          ? "No archived chats"
-                          : "Your next idea starts here"}
-                      </strong>
-                      <span>
-                        {search
-                          ? "Try a different title or phrase."
-                          : "Start a chat in any workspace."}
-                      </span>
-                    </div>
-                  )}
-                  {threads.map((thread) => {
-                    const open = panels.some((p) => p.id === thread.id);
-                    const detail = details[thread.id];
-                    const state = detail ? stateOf(detail) : "idle";
-                    return (
-                      <button
-                        type="button"
-                        key={thread.id}
-                        data-testid={`thread-entry-${thread.id}`}
-                        className={`thread-entry ${open ? "is-open" : ""} ${
-                          focused === thread.id ? "is-focused" : ""
-                        }`}
-                        onClick={() => openPanel(thread.id)}
-                        title={titleOf(thread)}
-                      >
-                        <span className="thread-entry-top">
-                          <span className={`tiny-dot ${state}`} />
-                          <strong>{titleOf(thread)}</strong>
-                          <time>{ago(thread.updatedAt)}</time>
-                        </span>
-                        <span className="thread-entry-bottom">
-                          <Folder size={12} />
-                          <span>{folderName(thread.cwd)}</span>
-                          {unread[thread.id] > 0
-                            ? <span className="unread-dot" />
-                            : open && <span className="open-label">OPEN</span>}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  {cursor && (
-                    <button
-                      type="button"
-                      className="load-more"
-                      disabled={loading}
-                      onClick={() => refreshList(cursor)}
-                    >
-                      {loading ? "Loading…" : "Load more conversations"}
-                      <ChevronDown size={13} />
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
+          <ChatHistory
+            threads={threads}
+            details={details}
+            openIds={new Set(panels.map((panel) => panel.id))}
+            focused={focused}
+            unread={unread}
+            search={search}
+            archived={archived}
+            cursor={cursor}
+            loading={loading}
+            error={listError}
+            onSearch={setSearch}
+            onArchiveToggle={() => setArchived(!archived)}
+            onRefresh={refreshList}
+            onOpen={openPanel}
+            onNew={startNew}
+            onVSCode={openVSCode}
+          />
           <div className="sidebar-footer">
-            <div className="local-status">
+            <span
+              className="local-status"
+              title={bootstrap?.connection.error || bootstrap?.connection.version}
+            >
               <span className={`connection-dot ${ready && streamConnected ? "online" : ""}`} />
               <span>
                 {ready && streamConnected
-                  ? "Connected locally"
+                  ? "Local"
                   : bootstrap?.connection.status === "error"
-                  ? "Codex unavailable"
-                  : "Connecting to Codex…"}
+                  ? "Disconnected"
+                  : "Connecting…"}
               </span>
-              <ShieldCheck size={13} />
-            </div>
-            <div className="sidebar-bottom">
-              <span title={bootstrap?.account?.email}>
-                {bootstrap?.account?.email?.split("@")[0] || "Your machine. Your chats."}
-              </span>
+            </span>
+            <div className="sidebar-footer-actions">
               <button
                 type="button"
+                className="icon-button"
+                aria-label="Toggle color theme"
+                title={theme === "dark" ? "Light mode" : "Dark mode"}
+                onClick={() => setTheme((old) => old === "dark" ? "light" : "dark")}
+              >
+                {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+              </button>
+              <button
+                type="button"
+                className={`icon-button ${notify ? "active" : ""}`}
+                title="Attention notifications"
+                aria-label="Enable attention notifications"
+                aria-pressed={notify}
+                onClick={async () => {
+                  if (notify) setNotify(false);
+                  else if (
+                    "Notification" in globalThis &&
+                    await Notification.requestPermission() === "granted"
+                  ) setNotify(true);
+                }}
+              >
+                <Bell size={13} />
+              </button>
+              <button
+                type="button"
+                className="icon-button"
                 title="Keyboard shortcuts"
                 aria-label="Keyboard shortcuts"
                 onClick={() => setShortcuts(true)}
@@ -513,71 +413,24 @@ export default function App() {
           </div>
         </aside>
       )}
+      {!sidebar && (
+        <button
+          type="button"
+          className="sidebar-reveal icon-button"
+          title="Show sidebar"
+          aria-label="Show sidebar"
+          onClick={() => setSidebar(true)}
+        >
+          <PanelLeftOpen size={15} />
+        </button>
+      )}
       <main className="main-workspace">
-        <header className="workspace-toolbar">
-          <div className="workspace-title">
-            {!sidebar && (
-              <button
-                type="button"
-                className="icon-button"
-                title="Show sidebar"
-                aria-label="Show sidebar"
-                onClick={() => setSidebar(true)}
-              >
-                <PanelLeftOpen size={17} />
-              </button>
-            )}
-            <LayoutPanelLeft size={17} />
-            <h1>Workspace</h1>
-            <span className="toolbar-divider" />
-            <span className="open-count">
-              {panels.length} {panels.length === 1 ? "chat" : "chats"} open
-            </span>
-          </div>
-          <div className="workspace-actions">
-            {active > 0 && (
-              <span className="activity-count">
-                <span className="tiny-dot working" />
-                {active} working
-              </span>
-            )}
-            {waiting > 0 && <span className="attention-count">{waiting} needs you</span>}
-            <button
-              type="button"
-              className={`toolbar-button ${attentionFirst ? "active" : ""}`}
-              title="Show chats needing attention first"
-              aria-label="Attention first"
-              aria-pressed={attentionFirst}
-              onClick={() => setAttentionFirst(!attentionFirst)}
-            >
-              <SlidersHorizontal size={14} />
-              <span>Attention first</span>
-            </button>
-            <button
-              type="button"
-              className="toolbar-button"
-              title="Enable attention notifications"
-              aria-label="Enable attention notifications"
-              aria-pressed={notify}
-              onClick={async () => {
-                if (notify) setNotify(false);
-                else if (
-                  "Notification" in globalThis &&
-                  await Notification.requestPermission() === "granted"
-                ) setNotify(true);
-              }}
-            >
-              <span className={`tiny-dot ${notify ? "working" : ""}`} />
-              <span>Notify</span>
-            </button>
-          </div>
-        </header>
         {(error || bootstrap?.connection.error) && (
           <div className="global-error" role="alert">
             <span>{error || bootstrap?.connection.error}</span>
             {bootstrap?.connection.status === "error" && (
               <button type="button" className="retry-connection" onClick={reconnect}>
-                Reconnect Codex
+                Reconnect
               </button>
             )}
             <button
@@ -592,107 +445,151 @@ export default function App() {
         )}
         {!streamConnected && bootstrap && (
           <div className="reconnect-banner">
-            <LoaderCircle size={13} className="spin" />{" "}
-            Reconnecting to the local service. Your conversations are saved.
+            <LoaderCircle size={13} className="spin" /> Reconnecting to local service…
           </div>
         )}
         <div className="panels-area">
-          {displayed.map((panel) => (
-            <ChatPane
-              key={panel.id}
-              id={panel.id}
-              index={panels.findIndex((p) => p.id === panel.id)}
-              width={panel.width}
-              detail={details[panel.id]}
-              models={bootstrap?.models || []}
-              home={bootstrap?.home}
-              focused={focused === panel.id}
-              unread={unread[panel.id] || 0}
-              onFocus={() => {
-                setFocused(panel.id);
-                setUnread((old) => ({ ...old, [panel.id]: 0 }));
-              }}
-              onClose={() => closePanel(panel.id)}
-              onResize={(width) =>
-                setPanels((old) => old.map((p) => p.id === panel.id ? { ...p, width } : p))}
-              onRefresh={() => refreshThread(panel.id)}
-              onProfile={(profile) =>
-                setDetails((old) =>
-                  old[panel.id] ? { ...old, [panel.id]: { ...old[panel.id], profile } } : old
-                )}
-              onArchive={() => {
-                closePanel(panel.id);
-                refreshList();
-              }}
-            />
-          ))}
-          {panels.length === 0
-            ? (
-              <div className="empty-workspace">
-                <div className="empty-illustration">
-                  <div />
-                  <div />
-                  <div />
-                  <span>
-                    <Plus size={24} strokeWidth={1.5} />
-                  </span>
-                </div>
-                <span className="eyebrow">PARALLEL, IN FOCUS</span>
-                <h2>
-                  Make room for<br />your next big thing.
-                </h2>
-                <p>
-                  Open a conversation from your history,<br />or start fresh in a new workspace.
-                </p>
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={() => {
-                    setLauncher(true);
-                    setSidebar(true);
-                  }}
-                >
-                  <Plus size={16} /> Start a new chat <ArrowRight size={15} />
-                </button>
-                <span className="empty-footnote">
-                  <ShieldCheck size={13} /> Runs locally with your Codex account
+          {panelGroups.map((group) => (
+            <section
+              key={group.cwd || "loading"}
+              className="workspace-group"
+              data-testid="workspace-group"
+              data-cwd={group.cwd}
+            >
+              <header className="workspace-group-heading">
+                <FolderOpen size={12} />
+                <span className="workspace-group-name" title={group.cwd}>
+                  {workspaceLabel(group.cwd, panelGroups.map((item) => item.cwd))}
                 </span>
+                <span className="workspace-group-count">{group.items.length}</span>
+                {group.cwd && (
+                  <div className="workspace-group-actions">
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label="Open in VS Code"
+                      title={`Open ${group.cwd} in VS Code`}
+                      data-cwd={group.cwd}
+                      onClick={() => openVSCode(group.cwd)}
+                    >
+                      <Code2 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      data-testid="new-chat-in-folder"
+                      data-cwd={group.cwd}
+                      aria-label={`New chat in ${group.cwd}`}
+                      title="New chat in this folder"
+                      onClick={() => startNew(group.cwd)}
+                    >
+                      <Plus size={14} />
+                    </button>
+                  </div>
+                )}
+              </header>
+              <div className="workspace-group-panes">
+                {group.items.map((panel) => (
+                  <ChatPane
+                    key={panel.id}
+                    id={panel.id}
+                    index={displayed.findIndex((p) => p.id === panel.id)}
+                    width={panel.width}
+                    detail={details[panel.id]}
+                    models={bootstrap?.models || []}
+                    home={bootstrap?.home}
+                    focused={focused === panel.id}
+                    unread={unread[panel.id] || 0}
+                    onFocus={() => {
+                      setFocused(panel.id);
+                      setUnread((old) => ({ ...old, [panel.id]: 0 }));
+                    }}
+                    onClose={() => closePanel(panel.id)}
+                    onResize={(width) =>
+                      setPanels((old) => old.map((p) => p.id === panel.id ? { ...p, width } : p))}
+                    onRefresh={() => refreshThread(panel.id)}
+                    onProfile={(profile) =>
+                      setDetails((old) =>
+                        old[panel.id] ? { ...old, [panel.id]: { ...old[panel.id], profile } } : old
+                      )}
+                    onArchive={() => {
+                      closePanel(panel.id);
+                      refreshList();
+                    }}
+                  />
+                ))}
               </div>
-            )
-            : (
+            </section>
+          ))}
+          {panels.length === 0 && (
+            <div className="empty-workspace">
+              <p>Open a saved chat or start a new one.</p>
+              <button type="button" className="primary-button" onClick={() => startNew()}>
+                <Plus size={15} /> New chat
+              </button>
+            </div>
+          )}
+        </div>
+      </main>
+      {launcher && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setLauncher(false);
+          }}
+        >
+          <div
+            className="modal new-chat-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="New chat"
+          >
+            <div className="modal-heading">
+              <h2>New chat</h2>
               <button
                 type="button"
-                className="add-column"
-                title="Open a new chat column"
-                aria-label="Add chat column"
-                onClick={() => {
-                  setLauncher(true);
-                  setSidebar(true);
-                }}
+                className="icon-button"
+                aria-label="Close new chat"
+                onClick={() => setLauncher(false)}
               >
-                <span>
-                  <Plus size={19} />
-                </span>
-                <span>New chat</span>
+                <X size={16} />
               </button>
-            )}
+            </div>
+            <Launcher
+              key={launcherFolder ?? "new-folder"}
+              initialFolder={launcherFolder}
+              models={bootstrap?.models || []}
+              home={bootstrap?.home || ""}
+              ready={!!ready}
+              onCreated={(thread, prompt) => {
+                setDetails((old) => ({
+                  ...old,
+                  [thread.id]: {
+                    thread,
+                    profile: { model: null, effort: null },
+                    mode: "managed",
+                    requests: [],
+                  },
+                }));
+                openPanel(thread.id);
+                setLauncher(false);
+                refreshThread(thread.id);
+                refreshList();
+                if (prompt.trim()) {
+                  post(`/threads/${thread.id}/turns`, { text: prompt }).catch((e) =>
+                    setError(errorText(e))
+                  );
+                }
+              }}
+            />
+          </div>
         </div>
-        <footer className="workspace-statusbar">
-          <span>
-            <span className={`tiny-dot ${ready ? "working" : ""}`} /> CODEX{" "}
-            {bootstrap?.connection.version || "LOCAL"}
-          </span>
-          <span>Independent chats. Shared perspective.</span>
-          <button type="button" onClick={() => setShortcuts(true)}>
-            <Command size={11} /> Keyboard shortcuts
-          </button>
-        </footer>
-      </main>
+      )}
       {shortcuts && (
         <div
           className="modal-backdrop"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setShortcuts(false);
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setShortcuts(false);
           }}
         >
           <div
@@ -702,17 +599,14 @@ export default function App() {
             aria-label="Keyboard shortcuts"
           >
             <div className="modal-heading">
-              <div>
-                <span className="eyebrow">A LITTLE FASTER</span>
-                <h2>Keyboard shortcuts</h2>
-              </div>
+              <h2>Keyboard shortcuts</h2>
               <button
                 type="button"
                 className="icon-button"
                 aria-label="Close shortcuts"
                 onClick={() => setShortcuts(false)}
               >
-                <X size={18} />
+                <X size={16} />
               </button>
             </div>
             {[
@@ -728,7 +622,7 @@ export default function App() {
                 <kbd>{key}</kbd>
               </div>
             ))}
-            <p className="muted">Use Ctrl in place of ⌘ on Windows or Linux.</p>
+            <p className="muted">Use Ctrl on Windows or Linux.</p>
           </div>
         </div>
       )}

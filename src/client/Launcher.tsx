@@ -17,14 +17,15 @@ import ModelFields from "./ModelFields.tsx";
 import FolderBrowser from "./FolderBrowser.tsx";
 
 export default function Launcher(
-  { models, home, ready, onCreated }: {
+  { models, home, ready, initialFolder, onCreated }: {
     models: Model[];
     home: string;
     ready: boolean;
+    initialFolder?: string;
     onCreated: (thread: Thread, prompt: string) => void;
   },
 ) {
-  const [cwd, setCwd] = useState(() => readStorage("lastFolder", ""));
+  const [cwd, setCwd] = useState(() => initialFolder ?? readStorage("lastFolder", ""));
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
   const [profile, setProfile] = useState<ChatProfile>({ model: null, effort: null });
@@ -64,17 +65,13 @@ export default function Launcher(
   };
   return (
     <div className="launcher">
-      <div className="launcher-heading">
-        <span className="eyebrow">FRESH PERSPECTIVE</span>
-        <h2>Where are we working?</h2>
-        <p>Give a new chat a place to call home.</p>
-      </div>
       <form onSubmit={submit}>
-        <label className="field-label" htmlFor="new-folder">Workspace folder</label>
+        <label className="field-label" htmlFor="new-folder">Folder</label>
         <div className="folder-input">
           <Folder size={15} />
           <input
             id="new-folder"
+            autoFocus={!initialFolder}
             value={cwd}
             placeholder={home ? `${home}/code/project` : "/path/to/project"}
             onChange={(e) => setCwd(e.target.value)}
@@ -140,10 +137,11 @@ export default function Launcher(
         <textarea
           className="new-prompt"
           id="new-prompt"
+          autoFocus={!!initialFolder}
           placeholder="An idea, a task, a question…"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          rows={4}
+          rows={3}
         />
         <div className="launcher-profile">
           <label className="field-label">This chat’s settings</label>
@@ -171,9 +169,6 @@ export default function Launcher(
           {busy ? "Opening workspace…" : "Start Codex"}
           <ArrowRight size={15} />
         </button>
-        <p className="launcher-note">
-          Model and thinking level are saved for this chat. You can change them anytime.
-        </p>
       </form>
       {favorites.length > 0 && (
         <div className="recent-folders">

@@ -158,7 +158,24 @@ async function main() {
   await Deno.writeTextFile(servicePath, body, { mode: 0o600 });
   if (mac) {
     await command("launchctl", ["bootout", `gui/${uid}/${SERVICE_LABEL}`], true);
-    await command("launchctl", ["bootstrap", `gui/${uid}`, servicePath]);
+    // launchd can release the old label just after bootout returns. Retry only
+    // the transient I/O error while that previous instance finishes shutting down.
+    let started = false;
+    for (const delay of [0, 150, 350, 750, 1500, 2500]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      const result = await command("launchctl", ["bootstrap", `gui/${uid}`, servicePath], true);
+      if (result.success) {
+        started = true;
+        break;
+      }
+      const message = new TextDecoder().decode(result.stderr).trim();
+      if (result.code !== 5 && !message.includes("Bootstrap failed: 5")) {
+        throw new Error(`launchctl bootstrap failed: ${message}`);
+      }
+    }
+    if (!started) {
+      throw new Error("launchd could not restart Codices. Retry deno task service:install.");
+    }
   } else {
     await command("systemctl", ["--user", "daemon-reload"]);
     await command("systemctl", ["--user", "enable", "--now", "codices.service"]);

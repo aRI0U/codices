@@ -35,7 +35,7 @@ managed threads. Never infer successful execution from text streaming alone.
 
 All acceptance checks above are implemented and verified. The final source is split into focused
 client components, a small HTTP/protocol backend, shared contracts, standalone service tooling, and
-deterministic tests. `deno task verify` passes 32 tests and the production build. The browser suite
+deterministic tests. `deno task verify` passes 38 tests and the production build. The browser suite
 passes, and the installed Codex runtime passed concurrent real inference with separate profiles. The
 macOS user service is installed and healthy at `http://127.0.0.1:4310`.
 

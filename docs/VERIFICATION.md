@@ -65,5 +65,18 @@ without a native picker, the built-in browser remains available.
 The production bundle is served by the installed `io.codices.local` launch agent on loopback port
 4310. Its health endpoint reports ready. After installing the service, the read-only runtime check
 again found four models and 259 saved chats, and Chrome opened saved transcripts in separate columns
-without browser errors. The full verification task passes **32 tests**. Development startup and the
+without browser errors. The full verification task passes **38 tests**. Development startup and the
 Vite API proxy were also checked against the actual local runtime.
+
+## Compact interface update
+
+The browser suite also verifies a 200px sidebar, no global top toolbar, adjacent chat surfaces,
+exact-cwd grouping and stable keyboard order, duplicate-folder-name disambiguation, persisted folder
+collapse, dark and light surface colors, saved theme choice, and creating a chat in an existing
+folder. The VS Code action is tested with a mock launcher: it is never called on page load or chat
+creation, and an explicit click receives the correct cwd. Native command tests check canonical
+directory validation and argument safety without launching the editor. The macOS application
+registry confirms VS Code is installed.
+
+The updated production service passed the read-only runtime check again. The service installer now
+waits through launchd’s transient label-release window when replacing a running service.

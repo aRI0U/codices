@@ -4,17 +4,15 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  FolderOpen,
   GitBranch,
   LoaderCircle,
-  ShieldCheck,
   Square,
   X,
 } from "lucide-react";
 import type { ChatProfile, Model, ThreadDetail } from "../shared/types.ts";
 import { api, post, readStorage, writeStorage } from "./api.ts";
 import { stateOf, titleOf } from "./events.ts";
-import { ago, errorText, shortPath } from "./utils.ts";
+import { ago, errorText } from "./utils.ts";
 import ModelFields from "./ModelFields.tsx";
 import { RequestCard, Transcript } from "./Transcript.tsx";
 
@@ -33,7 +31,6 @@ export default function ChatPane({
   width,
   detail,
   models,
-  home,
   focused,
   unread,
   onFocus,
@@ -194,6 +191,27 @@ export default function ChatPane({
                 {detail ? titleOf(detail.thread) : "Opening conversation…"}
               </h2>
             )}
+          <span
+            className={`status-pill ${state}`}
+            title={`${labels[state]}${
+              detail
+                ? ` · ${detail.mode === "external" ? "Saved history" : "Live"} · ${
+                  ago(detail.thread.updatedAt)
+                }`
+                : ""
+            }`}
+          >
+            <span className="tiny-dot" />
+            {state === "working" || state === "waiting" || state === "failed"
+              ? labels[state]
+              : null}
+          </span>
+          {detail?.thread.gitInfo?.branch && (
+            <span className="branch-name" title={`Branch: ${detail.thread.gitInfo.branch}`}>
+              <GitBranch size={10} />
+              {detail.thread.gitInfo.branch}
+            </span>
+          )}
           {unread > 0 && <span className="pane-unread">{unread}</span>}
           <div className="pane-menu">
             <button
@@ -256,40 +274,6 @@ export default function ChatPane({
             <X size={14} />
           </button>
         </div>
-        <div className="pane-context">
-          <span title={detail?.thread.cwd}>
-            <FolderOpen size={12} />
-            {detail ? shortPath(detail.thread.cwd, home) : "Loading workspace"}
-          </span>
-          {detail?.thread.gitInfo?.branch && (
-            <span className="branch-name" title={detail.thread.gitInfo.branch}>
-              <GitBranch size={11} />
-              {detail.thread.gitInfo.branch}
-            </span>
-          )}
-        </div>
-        <div className="pane-status-row">
-          <span className={`status-pill ${state}`}>
-            <span className="tiny-dot" />
-            {labels[state]}
-          </span>
-          <span
-            className="pane-age"
-            title={detail?.mode === "external"
-              ? "Saved history; activity from another client is refreshed periodically. Sending attempts to resume this thread safely."
-              : "Live activity from this Codices session"}
-          >
-            {detail
-              ? (
-                <>
-                  {detail.mode === "external" ? "History · " : "Local · "}
-                  {ago(detail.thread.updatedAt)}
-                </>
-              )
-              : ""}
-          </span>
-          {state === "waiting" && <span className="needs-label">Your move</span>}
-        </div>
       </header>
       <div className="pane-transcript-wrap">
         <div
@@ -317,20 +301,8 @@ export default function ChatPane({
                   ? <Transcript thread={detail.thread} />
                   : (
                     <div className="new-thread-empty">
-                      <div className="chat-empty-symbol">
-                        <span className="brand-mark">
-                          <span />
-                          <span />
-                          <span />
-                        </span>
-                      </div>
-                      <span className="eyebrow">A CLEAN SLATE</span>
-                      <h3>
-                        Good work starts<br />with a conversation.
-                      </h3>
-                      <p>
-                        Ask Codex to explore, build, or figure<br />something out in this workspace.
-                      </p>
+                      <h3>New chat</h3>
+                      <p>Message Codex to get started.</p>
                       <div className="prompt-suggestions">
                         {["Explore this project", "Find something to improve"].map((suggestion) => (
                           <button
@@ -395,7 +367,7 @@ export default function ChatPane({
             id={`composer-${id}`}
             data-testid={`composer-${id}`}
             aria-label={`Message ${detail ? titleOf(detail.thread) : "Codex"}`}
-            placeholder={working ? "Draft your next message…" : "Ask Codex anything…"}
+            placeholder={working ? "Draft next message…" : "Message Codex…"}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -407,7 +379,7 @@ export default function ChatPane({
             rows={2}
           />
           <div className="composer-bottom">
-            <span>{working ? "Keep thinking. Your draft is safe." : "⌘ ↵ to send"}</span>
+            <span className="send-shortcut" title="Send message">⌘ ↵</span>
             {working
               ? (
                 <button
@@ -441,15 +413,6 @@ export default function ChatPane({
                 </button>
               )}
           </div>
-        </div>
-        <div className="pane-bottom-note">
-          <ShieldCheck size={10} />
-          <span>
-            {detail?.mode === "external"
-              ? "Resumes this chat when you send"
-              : "Runs in your workspace"}
-          </span>
-          <span className="thread-id" title={id}>{id.slice(0, 7)}</span>
         </div>
       </div>
       <div
