@@ -1,0 +1,102 @@
+# Codices
+
+A local console for parallel Codex conversations. Keep multiple real chats open side by side, each
+with its own folder, model, thinking level, input, and scroll position.
+
+Codices connects to your installed Codex app-server and uses your existing login and history. It
+does not need an API key or upload your chats to a separate service.
+
+## Run
+
+Requires [Deno 2](https://deno.com/) and a signed-in
+[Codex installation](https://learn.chatgpt.com/docs/codex-cli). Codices also discovers the Codex
+executable bundled with the VS Code extension.
+
+```sh
+deno task build
+deno task start
+```
+
+Open **http://127.0.0.1:4310**. Your existing chats appear in the left sidebar. Search, browse
+archived chats, and open any conversation in a column. Use **New chat** to choose a folder and a
+per-chat execution profile.
+
+For development, `deno task dev` starts the API on 4310 and Vite on **4311** with hot reload. Stop
+the production service before starting development on the same API port.
+
+## What you can do
+
+- Open multiple existing or new chats in resizable columns; scroll each transcript independently.
+- Start chats in a folder using the native picker or the built-in folder browser; see Git branch
+  information.
+- Set model and thinking level per chat. Reopening a chat restores its profile.
+- Read streaming responses, expandable tool calls, terminal output, and file diffs.
+- Answer approvals and questions inline, or stop a running turn.
+- Find attention states, unread activity, and jump to the latest output without losing your place.
+- Restore open panels, widths, and unsent drafts after a browser reload.
+
+Existing chats open as saved history, without acquiring a writer lock. Codices refreshes visible
+saved conversations. When you send a message, it resumes that conversation in its own runtime. A
+chat actively owned by another Codex client must finish or stop there before it can continue here.
+Another client's live approvals cannot be answered from this app. New chats and conversations
+resumed here have live controls.
+
+Models and effort choices come from your installed runtime. Account and workspace policy still
+apply. A listed model is a catalog entry; a completed turn confirms inference access.
+
+## Keyboard
+
+| Shortcut           | Action                                    |
+| ------------------ | ----------------------------------------- |
+| ⌘/Ctrl 1–8         | Focus a column                            |
+| ⌘/Ctrl Enter       | Send in the focused column                |
+| ⌘/Ctrl N           | Open new-chat launcher                    |
+| ⌘/Ctrl W           | Close focused column, preserving the chat |
+| ⌘/Ctrl Shift A / R | Approve / reject its pending approval     |
+
+## Local deployment
+
+```sh
+deno task build
+deno task service:install
+```
+
+Installs a user service through macOS launchd or Linux systemd. It starts after login, runs without
+a terminal, and restarts on failure. `deno task service:uninstall` removes only that service. See
+[deployment instructions](docs/DEPLOYMENT.md) for logs, configuration, updates, and an SSH tunnel.
+
+The app deliberately binds to loopback. This service can read your local chat history and start
+Codex work with your account; keep access local or use an authenticated SSH tunnel. Codex enforces
+each thread's sandbox and approval policies.
+
+## Repository
+
+```text
+src/client/       React interface and live transcript state
+src/server/       HTTP API, JSONL Codex bridge, local profile store
+src/shared/       Browser/server contracts
+scripts/          Development, browser verification, service lifecycle
+tests/            Protocol, persistence, security, service, browser checks
+docs/             Architecture, deployment, implementation evidence
+```
+
+Codex owns transcripts and authentication in `CODEX_HOME` (normally `~/.codex`). Codices writes only
+per-thread profiles to `.data/profiles.json`; browser layout and drafts stay in localStorage.
+Neither is committed. No authentication tokens are read into the browser or copied into this
+repository.
+
+## Verify
+
+```sh
+deno task verify
+deno task test:browser
+```
+
+The browser suite uses an isolated headless Chrome profile with deterministic API fixtures. It does
+not send messages to your real chats. See [verification notes](docs/VERIFICATION.md) for the real
+runtime smoke test and known limits.
+
+The integration follows the
+[official Codex app-server protocol](https://learn.chatgpt.com/docs/app-server). The local
+executable's schema is the authority for version-specific fields. See
+[architecture](docs/ARCHITECTURE.md).

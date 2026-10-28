@@ -1,0 +1,69 @@
+# Verification
+
+Checks performed on 28 October 2026 with Deno 2.8.1, Chrome 156, and the installed Codex
+0.164.0-alpha.11.1 runtime.
+
+## Automated checks
+
+`deno task verify` checks formatting, lint, TypeScript, unit/integration tests, and the production
+bundle. Tests cover JSON-RPC correlation, out-of-order replies, fragmented UTF-8, structured errors,
+timeout/exit recovery, history without resume, thread ownership conflicts, independent profiles and
+atomic persistence, request validation, default model/effort resolution, hostile HTTP origins/hosts,
+bounded JSON, static path containment, SSE cleanup, and service-file quoting.
+
+`deno task test:browser` uses deterministic fixtures in an isolated Chrome profile. It checks
+existing conversations, multiple columns, per-chat settings, streaming, approvals/questions,
+independent scroll, drafts/layout persistence, folder selection, resizing, and useful errors.
+Fixtures live exclusively in the test runner; production has no sample conversations.
+
+## Installed runtime
+
+With the app running:
+
+```sh
+deno task test:runtime
+```
+
+This read-only check validates the actual model catalog, paginates the saved chat list, reads a real
+transcript without resuming it, and checks archived-chat visibility. The first run found four models
+and 259 top-level saved chats. Internal subagent threads are intentionally excluded from the default
+sidebar.
+
+For an optional real inference check:
+
+```sh
+deno task test:runtime --inference
+```
+
+This creates two disposable read-only chats with separate model/effort profiles, sends a tiny
+no-tools prompt, requires streamed output and terminal completion, reads the saved responses, and
+archives only those verification chats. It uses the signed-in Codex account.
+
+The implementation was tested with simultaneous `gpt-6-luna` / low and `gpt-6.1-sol` / medium
+conversations. Both completed, streamed output, preserved their own profiles, and saved readable
+transcripts. Six agent-message deltas were observed. The verification chats were archived.
+
+The production browser was also opened against the real runtime: saved chats loaded from the local
+API, without console errors. Screenshots from real chats are kept outside version control.
+
+## Practical limits
+
+A separate Codex client owns its in-memory execution and approvals. Codices reads that chat's saved
+history and refreshes it; sending attempts a normal resume and preserves the runtime's writer lock.
+No lock is removed or bypassed.
+
+The integration was validated against the installed version above. The protocol is evolving; model
+options are discovered at runtime, and unsupported interactive request formats stay visible and
+safely cancellable via Stop rather than being automatically accepted.
+
+Large transcripts load from the runtime in full, but the UI initially renders only recent activity
+and offers earlier-history expansion. Folder selection uses the host operating system; on platforms
+without a native picker, the built-in browser remains available.
+
+## Deployed installation
+
+The production bundle is served by the installed `io.codices.local` launch agent on loopback port
+4310. Its health endpoint reports ready. After installing the service, the read-only runtime check
+again found four models and 259 saved chats, and Chrome opened saved transcripts in separate columns
+without browser errors. The full verification task passes **32 tests**. Development startup and the
+Vite API proxy were also checked against the actual local runtime.

@@ -1,0 +1,73 @@
+{
+  "version": "0.1.0",
+  "nodeModulesDir": "auto",
+  "imports": {
+    "react": "npm:react@19.2.0",
+    "react-dom/client": "npm:react-dom@19.2.0/client",
+    "react/jsx-runtime": "npm:react@19.2.0/jsx-runtime",
+    "@types/react": "npm:@types/react@19.2.2",
+    "@types/react-dom": "npm:@types/react-dom@19.2.2",
+    "vite": "npm:vite@7.1.12",
+    "@vitejs/plugin-react": "npm:@vitejs/plugin-react@5.0.4",
+    "lucide-react": "npm:lucide-react@0.548.0",
+    "react-markdown": "npm:react-markdown@10.1.0",
+    "remark-gfm": "npm:remark-gfm@4.0.1"
+  },
+  "tasks": {
+    "dev": "deno run -A scripts/dev.ts",
+    "build": "deno run -A npm:vite@7.1.12 build",
+    "start": "deno run -A src/server/main.ts",
+    "check": "deno check src/server/main.ts src/client/main.tsx scripts/*.ts tests/*.ts",
+    "test": "deno test -A tests/",
+    "verify": "deno fmt --check && deno lint && deno task check && deno task test && deno task build",
+    "service:install": "deno run -A scripts/service.ts install",
+    "service:uninstall": "deno run -A scripts/service.ts uninstall",
+    "test:browser": "deno task build && deno run -A tests/browser_smoke.ts",
+    "test:runtime": "deno run -A scripts/runtime-smoke.ts"
+  },
+  "compilerOptions": {
+    "lib": [
+      "deno.ns",
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "strict": true,
+    "types": [
+      "@types/react",
+      "@types/react-dom"
+    ]
+  },
+  "fmt": {
+    "lineWidth": 100,
+    "exclude": [
+      "dist",
+      "node_modules",
+      "deno.lock",
+      ".data",
+      "coverage",
+      "test-results",
+      ".vite"
+    ]
+  },
+  "lint": {
+    "exclude": [
+      "dist",
+      "node_modules",
+      ".data",
+      "coverage",
+      "test-results",
+      ".vite"
+    ]
+  },
+  "exclude": [
+    "dist",
+    "node_modules",
+    ".data",
+    "coverage",
+    "test-results",
+    ".vite"
+  ]
+}

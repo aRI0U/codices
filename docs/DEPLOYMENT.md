@@ -1,0 +1,118 @@
+# Local deployment
+
+Codices runs beside your Codex installation. Its server needs access to your local folders and Codex
+history, so deployment is a local service rather than a remote website.
+
+## Requirements
+
+- Deno 2.8 or later.
+- A current Codex installation, already signed in (`codex login` if necessary).
+- macOS or Linux for the optional per-user service installer.
+
+The server discovers `codex` on `PATH` and can use the executable bundled with the VS Code Codex
+extension. Set `CODEX_BIN` to an absolute executable path to choose a particular installation.
+Codices never copies your Codex credentials.
+
+## Run once
+
+```sh
+deno task build
+deno task start
+```
+
+Open <http://127.0.0.1:4310>. Keep the process running while using the console.
+
+For development, `deno task dev` starts the backend on port 4310 and the Vite UI on
+<http://127.0.0.1:4311>. Both processes stop together when you press Ctrl-C.
+
+## Install a persistent local service
+
+Build first, then install:
+
+```sh
+deno task build
+deno task service:install
+```
+
+This installs a service for your current user and starts it immediately. On macOS, launchd starts it
+at login. On Linux, systemd starts it with the user session. There is no privileged system service
+or change to Codex authentication.
+
+Run `deno run -A scripts/service.ts install --dry-run` to inspect the generated configuration
+without writing or starting a service. The installer records absolute paths to this checkout, Deno,
+and Codex. Keep the checkout in place; reinstall after moving it or replacing the chosen Codex
+executable.
+
+To update a service after changing source or environment settings:
+
+```sh
+deno task verify
+deno task build
+deno task service:install
+```
+
+To stop and remove it:
+
+```sh
+deno task service:uninstall
+```
+
+Uninstalling preserves all Codex chat history and Codices preferences.
+
+## Configuration
+
+| Variable           | Default                         | Purpose                                                         |
+| ------------------ | ------------------------------- | --------------------------------------------------------------- |
+| `CODEX_BIN`        | Discovered installed executable | Select the local Codex executable.                              |
+| `CODEX_HOME`       | Codex default (`~/.codex`)      | Select an existing Codex profile/history directory.             |
+| `CODICES_PORT`     | `4310`                          | Local HTTP port.                                                |
+| `CODICES_HOST`     | `127.0.0.1`                     | Loopback listening address. The installer always uses loopback. |
+| `CODICES_DATA_DIR` | `.data` in the checkout         | Codices settings only; separate from Codex history.             |
+
+Set variables before installing the service; only the listed application variables and executable
+search path are recorded. No OAuth tokens or model API keys are written into the service definition.
+
+## Logs and service management
+
+macOS:
+
+```sh
+launchctl print gui/$(id -u)/io.codices.local
+tail -f ~/Library/Logs/Codices/codices.error.log
+```
+
+Linux:
+
+```sh
+systemctl --user status codices.service
+journalctl --user -u codices.service -f
+```
+
+The macOS service definition is `~/Library/LaunchAgents/io.codices.local.plist`. The Linux
+definition is `~/.config/systemd/user/codices.service`.
+
+## Verification
+
+```sh
+deno task verify
+deno task test:browser
+```
+
+The browser smoke test uses a temporary, isolated Chrome profile and a local mock runtime to
+exercise the UI without modifying existing chats or spending model tokens. A real runtime smoke test
+should also confirm that your own chats appear and can be read. Sending a message uses the actual
+Codex account, execution policies, and selected model.
+
+## Access through an SSH tunnel
+
+Keep the app bound to loopback on the machine that owns the workspaces. From your other computer:
+
+```sh
+ssh -N -L 4310:127.0.0.1:4310 your-host
+```
+
+Then open `http://127.0.0.1:4310` on that computer. SSH supplies authentication and transport
+encryption; no public listener or separate cloud copy of your chat history is needed.
+
+To verify the actual installation without sending any model requests, run `deno task test:runtime`.
+See [verification notes](VERIFICATION.md) for the optional inference check and recorded results.
