@@ -17,8 +17,9 @@ import type {
 } from "../shared/types.ts";
 import { getItemImages, type TranscriptImage } from "../shared/images.ts";
 import type { Config } from "./config.ts";
-import { CodexRpc, type RpcMessage } from "./rpc.ts";
+import { CodexRpc, RpcError, type RpcMessage } from "./rpc.ts";
 import { ProfileStore } from "./store.ts";
+import { isHeaderOnlyRollout } from "./history.ts";
 import {
   normalizeBilling,
   normalizeThreadBilling,
@@ -271,10 +272,30 @@ export class Bridge {
   async read(id: string): Promise<ThreadDetail> {
     this.ready();
     const imageRevision = this.#imageRevision;
-    const result = await this.rpc.call<{ thread: Thread }>("thread/read", {
-      threadId: id,
-      includeTurns: true,
-    });
+    let result: { thread: Thread };
+    try {
+      result = await this.rpc.call<{ thread: Thread }>("thread/read", {
+        threadId: id,
+        includeTurns: true,
+      });
+    } catch (error) {
+      if (!(error instanceof RpcError) || error.message !== "list_turns is not supported yet") {
+        throw error;
+      }
+      const metadata = await this.rpc.call<{ thread: Thread & { path?: string | null } }>(
+        "thread/read",
+        { threadId: id, includeTurns: false },
+      );
+      const thread = metadata.thread;
+      if (
+        !thread || thread.id !== id || thread.preview !== "" ||
+        !["idle", "notLoaded"].includes(thread.status?.type) ||
+        !await isHeaderOnlyRollout(thread.path, id)
+      ) throw error;
+      // Some runtimes cannot list a paginated store until its first turn. A matching
+      // header-only rollout proves this is empty, including after a server restart.
+      result = { thread: { ...thread, turns: [] } };
+    }
     const path = (result.thread as Thread & { path?: string | null }).path;
     if (typeof path === "string") this.#threadPaths.set(id, path);
     this.#threadCwds.set(id, result.thread.cwd);
@@ -453,9 +474,14 @@ export class Bridge {
     return { model: model as string | null, effort: effort as Effort | null };
   }
   async setProfile(id: string, body: Record<string, unknown>) {
+    this.ready();
     return await this.#exclusive(id, async () => {
-      const detail = await this.read(id);
-      const profile = this.validateProfile(body, detail.profile);
+      // Settings need existence and model metadata, not the thread store's history APIs.
+      const { thread } = await this.rpc.call<{ thread: Thread }>("thread/read", {
+        threadId: id,
+        includeTurns: false,
+      });
+      const profile = this.validateProfile(body, this.profile(thread));
       await this.store.set(id, profile);
       return { profile };
     });
@@ -490,14 +516,18 @@ export class Bridge {
       ...(profile.effort ? { config: { model_reasoning_effort: profile.effort } } : {}),
     });
     this.managed.add(result.thread.id);
-    await this.store.set(result.thread.id, { model: result.model, effort: result.reasoningEffort });
+    const selected = {
+      model: profile.model ?? result.model,
+      effort: profile.effort ?? result.reasoningEffort,
+    };
+    await this.store.set(result.thread.id, selected);
     if (typeof body.title === "string" && body.title.trim()) {
       const name = body.title.trim().slice(0, 160);
       await this.rpc.call("thread/name/set", { threadId: result.thread.id, name });
       result.thread.name = name;
     }
     this.emit({ type: "threadsChanged" });
-    return { thread: result.thread };
+    return { thread: result.thread, profile: selected };
   }
   async #exclusive<T>(id: string, action: () => Promise<T>): Promise<T> {
     if (this.#locks.has(id)) {
@@ -536,11 +566,11 @@ export class Bridge {
     }
     if (body.text.length > 200000) throw new HttpError(400, "Message is too long");
     return await this.#exclusive(id, async () => {
-      const detail = await this.read(id);
-      if (
-        detail.thread.status?.type === "active" ||
-        detail.thread.turns.at(-1)?.status === "inProgress"
-      ) {
+      const { thread } = await this.rpc.call<{ thread: Thread }>("thread/read", {
+        threadId: id,
+        includeTurns: false,
+      });
+      if (thread.status?.type === "active") {
         throw new HttpError(
           409,
           this.managed.has(id)
@@ -549,7 +579,7 @@ export class Bridge {
           this.managed.has(id) ? "active_turn" : "owned_elsewhere",
         );
       }
-      const profile = this.validateProfile(body, detail.profile);
+      const profile = this.validateProfile(body, this.profile(thread));
       await this.#ensureManaged(id);
       const result = await this.rpc.call<{ turn: Turn }>("turn/start", {
         threadId: id,

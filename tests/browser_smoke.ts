@@ -191,6 +191,13 @@ let finishBeforeNextSteer = false;
 let missingImageAvailable = false;
 let streamedImageGate: Promise<void> | undefined;
 let releaseStreamedImage: (() => void) | undefined;
+let freshDetailGate: Promise<void> | undefined;
+let releaseFreshDetails: (() => void) | undefined;
+let freshDetailRequests = 0;
+let freshDetailResponses = 0;
+let freshProfileGate: Promise<void> | undefined;
+let releaseFreshProfile: (() => void) | undefined;
+let freshProfileRequests = 0;
 const imageRequests: { threadId: string; itemId: string; index: string; retry: string }[] = [];
 const clients = new Set<ReadableStreamDefaultController<Uint8Array>>();
 const encoder = new TextEncoder();
@@ -302,17 +309,23 @@ const server = Deno.serve(
         const thread = fixture(id, String(body.title || "New conversation"), []);
         thread.cwd = String(body.cwd);
         threads[id] = thread;
+        const model = bootstrap.models.find((entry) => entry.model === body.model) ??
+          bootstrap.models.find((entry) => entry.isDefault)!;
         profiles[id] = {
-          model: body.model as string || null,
-          effort: body.effort as ChatProfile["effort"] || null,
+          model: model.model,
+          effort: body.effort as ChatProfile["effort"] || model.defaultReasoningEffort,
         };
-        return json({ thread });
+        return json({ thread, profile: profiles[id] });
       }
       const match = path.match(/^\/api\/threads\/([^/]+)\/(.+)$/);
       if (match) {
         const [, id, action] = match;
         if (action === "profile") {
           profiles[id] = body as unknown as ChatProfile;
+          if (id === "gamma" && freshProfileGate) {
+            freshProfileRequests++;
+            await freshProfileGate;
+          }
           return json({ profile: profiles[id] });
         }
         if (action === "steer") {
@@ -394,6 +407,11 @@ const server = Deno.serve(
         mode: "managed",
         requests: [...requests.values()].filter((entry) => entry.threadId === id),
       };
+      if (id === "gamma" && freshDetailGate) {
+        freshDetailRequests++;
+        await freshDetailGate;
+        freshDetailResponses++;
+      }
       return json(detail);
     }
     const file = join(dist, path === "/" ? "index.html" : path);
@@ -1269,6 +1287,9 @@ try {
   await browser.fill("#new-title", "New workspace chat");
   await browser.select(testId("model-select-new-chat"), "model-b");
   await browser.select(testId("effort-select-new-chat"), "high");
+  freshDetailGate = new Promise((resolve) => {
+    releaseFreshDetails = resolve;
+  });
   await browser.click(".start-chat-button");
   await browser.waitFor(
     `!!document.querySelector(${JSON.stringify(testId("chat-pane-gamma"))})`,
@@ -1278,7 +1299,116 @@ try {
   assert.equal(created.body.cwd, "/tmp/projects/new-project");
   assert.equal(created.body.model, "model-b");
   assert.equal(created.body.effort, "high");
-  console.log("✓ New chats retain the chosen folder, model, and thinking level");
+  await browser.waitFor(
+    `document.querySelector(${JSON.stringify(testId("effort-select-gamma"))})`,
+    "A fresh empty chat should show settings before its history read completes",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${JSON.stringify(testId("model-select-gamma"))}).value`,
+    ),
+    "model-b",
+    "The new pane must immediately show the chosen model rather than its default",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${JSON.stringify(testId("effort-select-gamma"))}).value`,
+    ),
+    "high",
+    "The selected thinking level must be visible before the first history read returns",
+  );
+  for (let attempt = 0; attempt < 100 && !freshDetailRequests; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.ok(freshDetailRequests, "The test must hold an actual canonical chat read");
+  await browser.fill(testId("composer-gamma"), "Use the selected thinking level.");
+  await browser.waitFor(
+    `!document.querySelector(${JSON.stringify(testId("send-gamma"))})?.disabled`,
+    "A drafted fresh chat should be sendable before saving new settings",
+  );
+  freshProfileGate = new Promise((resolve) => {
+    releaseFreshProfile = resolve;
+  });
+  await browser.select(testId("effort-select-gamma"), "xhigh");
+  for (let attempt = 0; attempt < 100 && !freshProfileRequests; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.ok(freshProfileRequests, "The test must hold a real profile save response");
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${JSON.stringify(testId("send-gamma"))}).disabled`,
+    ),
+    true,
+    "Sending must be disabled while a thinking-level change is still being saved",
+  );
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    text: "\r",
+  });
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+  });
+  await browser.evaluate("new Promise((resolve) => setTimeout(resolve, 100))");
+  assert.equal(
+    received.filter((entry) => entry.path === "/api/threads/gamma/turns").length,
+    0,
+    "Enter must not send with the old thinking level while a profile save is pending",
+  );
+  releaseFreshProfile!();
+  freshProfileGate = undefined;
+  await browser.waitFor(
+    `document.querySelector(${JSON.stringify(testId("effort-select-gamma"))})?.value === "xhigh"`,
+    "Thinking level should be editable before the first message is sent",
+  );
+  assert.equal(profiles.gamma.effort, "xhigh");
+  assert.equal(threads.gamma.turns.length, 0, "Saving settings must not start a chat turn");
+  releaseFreshDetails!();
+  freshDetailGate = undefined;
+  for (let attempt = 0; attempt < 100 && !freshDetailResponses; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.ok(
+    freshDetailResponses,
+    "The stale history response must finish before checking settings",
+  );
+  await browser.evaluate("new Promise((resolve) => setTimeout(resolve, 100))");
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${JSON.stringify(testId("effort-select-gamma"))}).value`,
+    ),
+    "xhigh",
+    "An older initial history response must not overwrite a newer saved thinking level",
+  );
+  await browser.navigate(`http://127.0.0.1:${server.addr.port}`);
+  await browser.waitFor(
+    `document.querySelector(${JSON.stringify(testId("effort-select-gamma"))})?.value === "xhigh"`,
+    "Thinking changes on an empty chat should survive reopening the app",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${JSON.stringify(testId("model-select-gamma"))}).value`,
+    ),
+    "model-b",
+  );
+  assert.equal(threads.gamma.turns.length, 0);
+  await browser.fill(testId("composer-gamma"), "Use the selected thinking level.");
+  await browser.click(testId("send-gamma"));
+  await browser.waitFor(
+    `document.querySelector(${JSON.stringify(testId("composer-gamma"))})?.value === ""`,
+    "The first message should send after changing a fresh chat's thinking level",
+  );
+  const firstGammaSend = received.find((entry) => entry.path === "/api/threads/gamma/turns")!;
+  assert.equal(firstGammaSend.body.model, "model-b");
+  assert.equal(firstGammaSend.body.effort, "xhigh");
+  console.log(
+    "✓ New chats preserve selected settings immediately and allow changes before sending",
+  );
 
   await browser.click('[data-testid="new-chat-in-folder"][data-cwd="/tmp/projects/alpha"]');
   await browser.waitFor(
@@ -1423,6 +1553,8 @@ try {
   console.log("Browser smoke checks passed. Screenshot: /tmp/codices-browser-smoke.png");
 } finally {
   releaseStreamedImage?.();
+  releaseFreshDetails?.();
+  releaseFreshProfile?.();
   await browser?.close();
   for (const controller of clients) {
     try {

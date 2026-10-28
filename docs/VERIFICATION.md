@@ -68,7 +68,7 @@ without a native picker, the built-in browser remains available.
 The production bundle is served by the installed `io.codices.local` launch agent on loopback port
 4310. Its health endpoint reports ready. After installing the service, the read-only runtime check
 again found four models and 259 saved chats, and Chrome opened saved transcripts in separate columns
-without browser errors. The full verification task passes **72 tests**. Development startup and the
+without browser errors. The full verification task passes **79 tests**. Development startup and the
 Vite API proxy were also checked against the actual local runtime.
 
 ## Compact interface update
@@ -134,3 +134,19 @@ without refetching them when unrelated text continues streaming.
 
 A read-only check against an existing saved conversation served its actual plot bytes, decoded the
 plot inline, and opened the enlarged view inside Codices without browser exceptions.
+
+## Empty-chat thinking settings
+
+Backend tests cover metadata-only settings edits and first sends, selected profiles in creation
+responses, and the runtime's unsupported history call before the first turn. Empty transcript
+compatibility requires a matching header-only rollout; existing records, malformed or oversized
+files, active chats, and unrelated failures cannot use that fallback.
+
+The browser suite holds an initial history response while changing the thinking level. It verifies
+the chosen settings appear immediately, older responses cannot undo a saved change, sending waits
+for the save, reload preserves the level, and the first request uses the updated choice.
+
+`deno task test:runtime --profiles` creates one disposable empty read-only chat, chooses non-default
+thinking, edits and reopens it, and archives it without running inference. This real-runtime check
+passed against the installed Codex version. Two tiny no-tools inference checks also completed and
+saved their responses with independent model and thinking profiles.

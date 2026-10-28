@@ -626,10 +626,12 @@ export default function App() {
                     onResize={(width) =>
                       setPanels((old) => old.map((p) => p.id === panel.id ? { ...p, width } : p))}
                     onRefresh={() => refreshThread(panel.id)}
-                    onProfile={(profile) =>
+                    onProfile={(profile) => {
+                      revisions.current[panel.id] = (revisions.current[panel.id] || 0) + 1;
                       setDetails((old) =>
                         old[panel.id] ? { ...old, [panel.id]: { ...old[panel.id], profile } } : old
-                      )}
+                      );
+                    }}
                     onArchive={() => {
                       closePanel(panel.id);
                       refreshList();
@@ -679,12 +681,12 @@ export default function App() {
               models={bootstrap?.models || []}
               home={bootstrap?.home || ""}
               ready={!!ready}
-              onCreated={(thread, prompt) => {
+              onCreated={(thread, prompt, profile) => {
                 setDetails((old) => ({
                   ...old,
                   [thread.id]: {
                     thread,
-                    profile: { model: null, effort: null },
+                    profile,
                     mode: "managed",
                     requests: [],
                   },

@@ -22,7 +22,7 @@ export default function Launcher(
     home: string;
     ready: boolean;
     initialFolder?: string;
-    onCreated: (thread: Thread, prompt: string) => void;
+    onCreated: (thread: Thread, prompt: string, profile: ChatProfile) => void;
   },
 ) {
   const [cwd, setCwd] = useState(() => initialFolder ?? readStorage("lastFolder", ""));
@@ -41,7 +41,9 @@ export default function Launcher(
     setBusy(true);
     setError("");
     try {
-      const { thread } = await post<{ thread: Thread }>("/threads", {
+      const { thread, profile: createdProfile } = await post<
+        { thread: Thread; profile: ChatProfile }
+      >("/threads", {
         cwd,
         title: name.trim() || undefined,
         ...profile,
@@ -52,7 +54,7 @@ export default function Launcher(
       writeStorage("lastFolder", cwd);
       writeStorage("recentFolders", nextRecents);
       setRecents(nextRecents);
-      onCreated(thread, prompt);
+      onCreated(thread, prompt, createdProfile ?? profile);
     } catch (e) {
       setError(errorText(e));
     } finally {

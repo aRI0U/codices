@@ -36,6 +36,16 @@ runtime default do not silently change an existing chat. Changing a selector upd
 thread's Codices profile; the next turn sends the explicit model and effort to Codex. This avoids
 taking ownership just to change a UI preference. No global mutable model selection exists.
 
+New-chat responses include the resolved profile so the pane shows the selected thinking level
+immediately. Successful settings saves invalidate older pending history reads, and sending waits for
+a settings save to finish. Profile edits and first-send checks request thread metadata only; they do
+not require the history store to be initialized.
+
+For the runtime error `list_turns is not supported yet`, an empty-chat history read uses a narrow
+compatibility check: metadata must describe an inactive chat with an empty preview, and its bounded
+rollout must contain only the matching session header. Other history records or errors remain
+errors; existing conversations are never substituted with an empty transcript.
+
 The browser stores pane IDs, dimensions, drafts, and display preferences. Raw transcripts are loaded
 from Codex and are not duplicated into the profile store.
 

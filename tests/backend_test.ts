@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { Bridge, buildRequestResponse, HttpError } from "../src/server/bridge.ts";
 import type { Config } from "../src/server/config.ts";
-import { CodexRpc, type RpcMessage } from "../src/server/rpc.ts";
+import { CodexRpc, RpcError, type RpcMessage } from "../src/server/rpc.ts";
 import { ProfileStore } from "../src/server/store.ts";
 import type {
   ChatProfile,
@@ -194,6 +194,83 @@ Deno.test("resetting to defaults replaces prior thread settings with explicit ca
   }
 });
 
+Deno.test("editing a fresh chat profile never asks the runtime to list turns", async () => {
+  const f = await fixture();
+  try {
+    const fresh = { ...thread(), preview: "", status: { type: "idle" }, turns: [] };
+    f.rpc.handler = ({ method, params }) => {
+      assert.equal(method, "thread/read");
+      if (params.includeTurns) throw new Error("list_turns is not supported yet");
+      return { thread: fresh };
+    };
+    await f.bridge.store.set("thread-a", { model: "deep-model", effort: "high" });
+    const result = await f.bridge.setProfile("thread-a", { effort: "ultra" });
+    assert.deepEqual(result.profile, { model: "deep-model", effort: "ultra" });
+    assert.deepEqual(f.rpc.calls, [{
+      method: "thread/read",
+      params: { threadId: "thread-a", includeTurns: false },
+    }]);
+    const reloaded = new ProfileStore(f.directory);
+    await reloaded.load();
+    assert.deepEqual(reloaded.get("thread-a"), result.profile);
+    assert.equal(f.bridge.managed.size, 0, "Changing settings does not acquire writer ownership");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("new chats retain the requested thinking level when startup reports its own default", async () => {
+  const f = await fixture();
+  try {
+    const fresh = { ...thread("fresh-chat"), preview: "", status: { type: "idle" }, turns: [] };
+    f.rpc.handler = ({ method }) => {
+      assert.equal(method, "thread/start");
+      return { thread: fresh, model: "deep-model", reasoningEffort: "high" };
+    };
+    const created = await f.bridge.create({
+      cwd: f.directory,
+      model: "deep-model",
+      effort: "ultra",
+    });
+    assert.deepEqual(created.profile, { model: "deep-model", effort: "ultra" });
+    assert.deepEqual(f.bridge.store.get("fresh-chat"), created.profile);
+    assert.equal(f.bridge.managed.has("fresh-chat"), true);
+    const reloaded = new ProfileStore(f.directory);
+    await reloaded.load();
+    assert.deepEqual(reloaded.get("fresh-chat"), created.profile);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("first messages use the saved thinking level without listing empty history", async () => {
+  const f = await fixture();
+  try {
+    const fresh = { ...thread(), preview: "", status: { type: "idle" }, turns: [] };
+    f.rpc.handler = ({ method, params }) => {
+      if (method === "thread/read") {
+        if (params.includeTurns) throw new Error("list_turns is not supported yet");
+        return { thread: fresh };
+      }
+      assert.equal(method, "turn/start");
+      return { turn: { id: "first-turn", status: "inProgress", items: [] } };
+    };
+    f.bridge.managed.add("thread-a");
+    await f.bridge.store.set("thread-a", { model: "deep-model", effort: "ultra" });
+    await f.bridge.turn("thread-a", { text: "First message" });
+    assert.deepEqual(f.rpc.calls[0], {
+      method: "thread/read",
+      params: { threadId: "thread-a", includeTurns: false },
+    });
+    const started = f.rpc.calls.find((call) => call.method === "turn/start")!;
+    assert.equal(started.params.model, "deep-model");
+    assert.equal(started.params.effort, "ultra");
+    assert.equal(f.rpc.calls.some((call) => call.method === "thread/resume"), false);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 Deno.test("default-model thinking is validated against the effective catalog model", async () => {
   const f = await fixture();
   try {
@@ -289,6 +366,81 @@ Deno.test("reading existing history never resumes a thread and filters its pendi
     assert.equal(f.bridge.managed.size, 0);
     f.bridge.managed.add("thread-a");
     assert.equal((await f.bridge.read("thread-a")).mode, "managed");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("fresh empty chats can reopen when the runtime cannot list their uninitialized history", async () => {
+  const f = await fixture();
+  try {
+    const path = `${f.directory}/fresh.jsonl`;
+    await Deno.writeTextFile(
+      path,
+      JSON.stringify({ type: "session_meta", payload: { id: "thread-a" } }) + "\n",
+    );
+    const fresh = { ...thread(), preview: "", status: { type: "idle" }, path, turns: [] };
+    const unsupported = new RpcError("list_turns is not supported yet");
+    f.rpc.handler = ({ method, params }) => {
+      assert.equal(method, "thread/read");
+      if (params.includeTurns) throw unsupported;
+      return { thread: fresh };
+    };
+    await f.bridge.store.set("thread-a", { model: "deep-model", effort: "ultra" });
+    const reopened = new Bridge(f.bridge.config, f.rpc);
+    reopened.status = { status: "ready" };
+    await reopened.store.load();
+    const detail = await reopened.read("thread-a");
+    assert.deepEqual(detail.thread.turns, []);
+    assert.deepEqual(detail.profile, { model: "deep-model", effort: "ultra" });
+    assert.equal(detail.mode, "external", "Reopening an empty chat never acquires ownership");
+    assert.deepEqual(f.rpc.calls, [
+      { method: "thread/read", params: { threadId: "thread-a", includeTurns: true } },
+      { method: "thread/read", params: { threadId: "thread-a", includeTurns: false } },
+    ]);
+    await Deno.writeTextFile(
+      path,
+      '{"type":"event_msg","payload":{"type":"task_started"}}\n',
+      { append: true },
+    );
+    await assert.rejects(() => reopened.read("thread-a"), (error) => error === unsupported);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("unsupported history never becomes an empty transcript without matching empty-rollout evidence", async () => {
+  const f = await fixture();
+  try {
+    const path = `${f.directory}/fresh.jsonl`;
+    await Deno.writeTextFile(
+      path,
+      JSON.stringify({ type: "session_meta", payload: { id: "thread-a" } }) + "\n",
+    );
+    const fresh = { ...thread(), preview: "", status: { type: "idle" }, path, turns: [] };
+    const unsupported = new RpcError("list_turns is not supported yet");
+    for (
+      const metadata of [
+        { ...fresh, status: { type: "active" } },
+        { ...fresh, status: { type: "systemError" } },
+        { ...fresh, preview: "Existing user message" },
+        { ...fresh, id: "another-thread" },
+        { ...fresh, path: undefined },
+      ]
+    ) {
+      f.rpc.handler = ({ params }) => {
+        if (params.includeTurns) throw unsupported;
+        return { thread: metadata };
+      };
+      await assert.rejects(() => f.bridge.read("thread-a"), (error) => error === unsupported);
+    }
+    const disconnected = new RpcError("Runtime disconnected");
+    f.rpc.calls.length = 0;
+    f.rpc.handler = () => {
+      throw disconnected;
+    };
+    await assert.rejects(() => f.bridge.read("thread-a"), (error) => error === disconnected);
+    assert.equal(f.rpc.calls.length, 1, "Unrelated errors must not trigger a history fallback");
   } finally {
     await f.cleanup();
   }

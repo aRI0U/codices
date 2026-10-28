@@ -1,7 +1,8 @@
-/** Read-only by default. --inference runs two chats; --steering tests one disposable active turn. */
+/** Read-only by default. Optional flags exercise disposable chats; --profiles never runs inference. */
 import assert from "node:assert/strict";
 import type {
   Bootstrap,
+  ChatProfile,
   ServerEvent,
   ThreadDetail,
   ThreadSummary,
@@ -9,10 +10,10 @@ import type {
 } from "../src/shared/types.ts";
 
 const base = `http://127.0.0.1:${Deno.env.get("CODICES_PORT") ?? "4310"}`;
-async function api<T>(path: string, body?: unknown): Promise<T> {
+async function api<T>(path: string, body?: unknown, method: "POST" | "PATCH" = "POST"): Promise<T> {
   const response = await fetch(base + "/api" + path, {
     ...(body === undefined ? {} : {
-      method: "POST",
+      method,
       body: JSON.stringify(body),
       headers: { "Content-Type": "application/json" },
     }),
@@ -56,6 +57,84 @@ const archived = await api<{ data: ThreadSummary[] }>("/threads?archived=true");
 console.log(
   `Runtime ready; ${bootstrap.models.length} models; ${ids.size} saved chats; ${archived.data.length} archived chats on first page.`,
 );
+
+if (Deno.args.includes("--profiles")) {
+  const candidates = bootstrap.models.filter((model) =>
+    model.supportedReasoningEfforts.some((entry) =>
+      entry.reasoningEffort !== model.defaultReasoningEffort
+    ) && new Set(model.supportedReasoningEfforts.map((entry) => entry.reasoningEffort)).size >= 2
+  );
+  const model = candidates.find((entry) => entry.model === "gpt-6-luna") ?? candidates[0];
+  assert.ok(model, "The profile check requires a model with two supported thinking levels");
+  const nonDefault = model.supportedReasoningEfforts.filter((entry) =>
+    entry.reasoningEffort !== model.defaultReasoningEffort
+  );
+  const initial: ChatProfile = {
+    model: model.model,
+    effort: (nonDefault.find((entry) => entry.reasoningEffort === "low") ?? nonDefault[0])
+      .reasoningEffort,
+  };
+  const changed: ChatProfile = {
+    model: model.model,
+    effort: model.supportedReasoningEfforts.find((entry) =>
+      entry.reasoningEffort === model.defaultReasoningEffort
+    )?.reasoningEffort ??
+      model.supportedReasoningEfforts.find((entry) =>
+        entry.reasoningEffort !== initial.effort
+      )!
+        .reasoningEffort,
+  };
+  let createdId: string | undefined;
+  let failure: unknown;
+  try {
+    const result = await api<{ thread: ThreadSummary; profile: ChatProfile }>("/threads", {
+      cwd: Deno.cwd(),
+      title: "Codices empty-chat settings verification",
+      ...initial,
+      sandbox: "read-only",
+      approvalPolicy: "on-request",
+    });
+    createdId = result.thread.id;
+    assert.deepEqual(result.profile, initial, "Creation must return the selected thinking level");
+    const empty = await api<ThreadDetail>(`/threads/${createdId}`);
+    assert.deepEqual(empty.profile, initial, "Opening a new chat must preserve its settings");
+    assert.deepEqual(empty.thread.turns, [], "No prompt or inference is needed to edit settings");
+    const patched = await api<{ profile: ChatProfile }>(
+      `/threads/${createdId}/profile`,
+      changed,
+      "PATCH",
+    );
+    assert.deepEqual(patched.profile, changed, "An empty chat must accept a new thinking level");
+    const reopened = await api<ThreadDetail>(`/threads/${createdId}`);
+    assert.deepEqual(reopened.profile, changed, "Reopening must retain the updated thinking level");
+    assert.deepEqual(reopened.thread.turns, [], "Changing settings must not start a turn");
+    const restored = await api<{ profile: ChatProfile }>(
+      `/threads/${createdId}/profile`,
+      initial,
+      "PATCH",
+    );
+    assert.deepEqual(restored.profile, initial);
+    const reread = await api<ThreadDetail>(`/threads/${createdId}`);
+    assert.deepEqual(reread.profile, initial, "Repeated edits must not revert to model defaults");
+    assert.deepEqual(reread.thread.turns, []);
+    console.log(
+      "Real profiles passed: explicit non-default thinking at creation, empty-chat edits, reopened settings, and no model turns.",
+    );
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (createdId) {
+      try {
+        await api(`/threads/${createdId}/archive`, {});
+      } catch (error) {
+        failure = failure
+          ? new AggregateError([failure, error], "Profile verification and cleanup failed")
+          : error;
+      }
+    }
+  }
+  if (failure) throw failure;
+}
 
 if (Deno.args.includes("--inference")) {
   const candidates = bootstrap.models.slice(0, 2);

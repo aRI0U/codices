@@ -125,7 +125,7 @@ export default function ChatPane({
     setNewEvents(0);
   };
   const send = async () => {
-    if (!draft.trim() || sending || !detail) return;
+    if (!draft.trim() || sending || saving || !detail) return;
     if (running && !activeTurn) {
       setError("The active turn is still loading. Please try again in a moment.");
       onRefresh();
@@ -483,7 +483,7 @@ export default function ChatPane({
               data-testid={`send-${id}`}
               title={running ? "Steer Codex" : "Send message"}
               aria-label={running ? "Steer Codex" : "Send message"}
-              disabled={!draft.trim() || sending || !detail}
+              disabled={!draft.trim() || sending || saving || !detail}
               onClick={send}
             >
               {sending ? <LoaderCircle size={15} className="spin" /> : <ArrowRight size={17} />}
