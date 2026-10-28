@@ -402,6 +402,18 @@ export class Bridge {
     if (body.text.length > 200000) throw new HttpError(400, "Message is too long");
     return await this.#exclusive(id, async () => {
       const detail = await this.read(id);
+      if (
+        detail.thread.status?.type === "active" ||
+        detail.thread.turns.at(-1)?.status === "inProgress"
+      ) {
+        throw new HttpError(
+          409,
+          this.managed.has(id)
+            ? "Codex is already working in this chat. Refresh and send again to steer its active turn."
+            : "This chat is running in another Codex client. Send your steering message there, or wait for it to finish.",
+          this.managed.has(id) ? "active_turn" : "owned_elsewhere",
+        );
+      }
       const profile = this.validateProfile(body, detail.profile);
       await this.#ensureManaged(id);
       const result = await this.rpc.call<{ turn: Turn }>("turn/start", {
@@ -413,6 +425,58 @@ export class Bridge {
       await this.store.set(id, profile);
       this.emit({ type: "threadsChanged" });
       return result;
+    });
+  }
+  async steer(id: string, body: Record<string, unknown>) {
+    this.ready();
+    if (typeof body.text !== "string" || !body.text.trim()) {
+      throw new HttpError(400, "Write a message first");
+    }
+    if (body.text.length > 200000) throw new HttpError(400, "Message is too long");
+    if (
+      typeof body.turnId !== "string" || !body.turnId.trim() || body.turnId.length > 200
+    ) {
+      throw new HttpError(400, "Missing active turn");
+    }
+    return await this.#exclusive(id, async () => {
+      if (!this.managed.has(id)) {
+        throw new HttpError(
+          409,
+          "This chat is running in another Codex client. Send your steering message there, or wait for it to finish.",
+          "owned_elsewhere",
+        );
+      }
+      const detail = await this.read(id);
+      const activeTurn = detail.thread.turns.at(-1);
+      if (activeTurn?.id !== body.turnId || activeTurn?.status !== "inProgress") {
+        throw new HttpError(
+          409,
+          "The active turn changed or finished. Your message was not sent; send again to continue the chat.",
+          "stale_turn",
+        );
+      }
+      try {
+        return await this.rpc.call<{ turnId: string }>("turn/steer", {
+          threadId: id,
+          expectedTurnId: body.turnId,
+          input: [{ type: "text", text: body.text, text_elements: [] }],
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // A turn can finish between the history read and the steering request.
+        if (
+          /no active turn|expected.*turn|turn.*mismatch|turn.*not active|turn.*completed/i.test(
+            message,
+          )
+        ) {
+          throw new HttpError(
+            409,
+            "The active turn changed or finished. Your message was not sent; send again to continue the chat.",
+            "stale_turn",
+          );
+        }
+        throw error;
+      }
     });
   }
   async interrupt(id: string, body: Record<string, unknown>) {

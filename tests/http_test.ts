@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { Bridge } from "../src/server/bridge.ts";
+import { Bridge, HttpError } from "../src/server/bridge.ts";
 import { createHandler } from "../src/server/http.ts";
 import { RpcError } from "../src/server/rpc.ts";
 
@@ -86,6 +86,36 @@ Deno.test("SSE listeners are removed when a browser closes its stream", async ()
     assert.match(new TextDecoder().decode(initial.value), /"type":"connection"/);
     await reader.cancel();
     assert.equal(bridge.listeners.size, 0, "Closed panes must not leak event subscribers");
+  } finally {
+    await close();
+  }
+});
+
+Deno.test("HTTP steering preserves the target turn and surfaces completed-turn conflicts", async () => {
+  const { bridge, handle, close } = await harness();
+  try {
+    const calls: unknown[] = [];
+    bridge.steer = (id, body) => {
+      calls.push({ id, body });
+      return Promise.resolve({ turnId: "turn-one" });
+    };
+    const request = () =>
+      new Request("http://127.0.0.1:4310/api/threads/alpha/steer", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "Focus on the tests", turnId: "turn-one" }),
+      });
+    const accepted = await handle(request());
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(await accepted.json(), { turnId: "turn-one" });
+    assert.deepEqual(calls, [{
+      id: "alpha",
+      body: { text: "Focus on the tests", turnId: "turn-one" },
+    }]);
+    bridge.steer = () => Promise.reject(new HttpError(409, "Turn finished", "stale_turn"));
+    const stale = await handle(request());
+    assert.equal(stale.status, 409);
+    assert.deepEqual(await stale.json(), { error: "Turn finished", code: "stale_turn" });
   } finally {
     await close();
   }

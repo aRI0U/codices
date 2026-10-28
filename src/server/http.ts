@@ -66,7 +66,7 @@ export function createHandler(bridge: Bridge) {
         return json(await openHtmlDocument(body.path, thread.cwd, bridge.config.home));
       }
       const match = path.match(
-        /^\/api\/threads\/([a-zA-Z0-9_-]{1,200})(?:\/(profile|turns|interrupt|rename|archive|usage))?$/,
+        /^\/api\/threads\/([a-zA-Z0-9_-]{1,200})(?:\/(profile|turns|steer|interrupt|rename|archive|usage))?$/,
       );
       if (match) {
         const [, id, action] = match;
@@ -78,6 +78,7 @@ export function createHandler(bridge: Bridge) {
         if (request.method === "POST") {
           const body = await jsonBody(request);
           if (action === "turns") return json(await bridge.turn(id, body));
+          if (action === "steer") return json(await bridge.steer(id, body));
           if (action === "interrupt") return json(await bridge.interrupt(id, body));
           if (action === "rename") return json(await bridge.rename(id, body));
           if (action === "archive") return json(await bridge.archive(id));

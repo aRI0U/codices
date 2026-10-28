@@ -67,6 +67,8 @@ export default function ChatPane({
   const state = stateOf(detail);
   const working = state === "working";
   const lastTurn = detail?.thread.turns.at(-1);
+  const activeTurn = lastTurn?.status === "inProgress" ? lastTurn : undefined;
+  const running = !!activeTurn || detail?.thread.status.type === "active";
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const initialScroll = useRef(false);
@@ -110,21 +112,27 @@ export default function ChatPane({
     setNewEvents(0);
   };
   const send = async () => {
-    if (!draft.trim() || sending || !detail || working) return;
+    if (!draft.trim() || sending || !detail) return;
+    if (running && !activeTurn) {
+      setError("The active turn is still loading. Please try again in a moment.");
+      onRefresh();
+      return;
+    }
     const text = draft;
     setSending(true);
     setError("");
     try {
-      const { turn } = await post<{ turn: import("../shared/types.ts").Turn }>(
-        `/threads/${id}/turns`,
-        { text, ...detail.profile },
+      await post(
+        `/threads/${id}/${running ? "steer" : "turns"}`,
+        running ? { text, turnId: activeTurn!.id } : { text, ...detail.profile },
       );
-      setDraft("");
+      setDraft((current) => current === text ? "" : current);
       // Notifications may arrive before the HTTP response; refresh canonical history instead of overwriting them.
-      if (turn) onRefresh();
+      onRefresh();
       jumpLatest();
     } catch (e) {
       setError(errorText(e));
+      onRefresh();
     } finally {
       setSending(false);
     }
@@ -363,12 +371,12 @@ export default function ChatPane({
             disabled={saving}
           />
         )}
-        <div className={`composer-box ${working ? "working" : ""}`}>
+        <div className={`composer-box ${running ? "working" : ""}`}>
           <textarea
             id={`composer-${id}`}
             data-testid={`composer-${id}`}
             aria-label={`Message ${detail ? titleOf(detail.thread) : "Codex"}`}
-            placeholder={working ? "Draft next message…" : "Message Codex…"}
+            placeholder={running ? "Steer Codex…" : "Message Codex…"}
             value={draft}
             spellCheck={false}
             autoCorrect="off"
@@ -391,38 +399,37 @@ export default function ChatPane({
             <span className="send-shortcut" title="Enter to send · Shift+Enter for a new line">
               ↵ Send · ⇧↵ New line
             </span>
-            {working
-              ? (
-                <button
-                  type="button"
-                  className="stop-button"
-                  aria-label="Stop Codex"
-                  title="Interrupt current turn"
-                  onClick={async () => {
-                    try {
-                      await post(`/threads/${id}/interrupt`, { turnId: lastTurn?.id });
-                      onRefresh();
-                    } catch (e) {
-                      setError(errorText(e));
-                    }
-                  }}
-                >
-                  <Square size={11} fill="currentColor" /> Stop
-                </button>
-              )
-              : (
-                <button
-                  type="button"
-                  className="send-button"
-                  data-testid={`send-${id}`}
-                  title="Send message"
-                  aria-label="Send message"
-                  disabled={!draft.trim() || sending || !detail}
-                  onClick={send}
-                >
-                  {sending ? <LoaderCircle size={15} className="spin" /> : <ArrowRight size={17} />}
-                </button>
-              )}
+            {running && detail?.mode === "managed" && (
+              <button
+                type="button"
+                className="stop-button"
+                aria-label="Stop Codex"
+                title="Interrupt current turn"
+                onClick={async () => {
+                  try {
+                    await post(`/threads/${id}/interrupt`, {
+                      turnId: activeTurn?.id ?? lastTurn?.id,
+                    });
+                    onRefresh();
+                  } catch (e) {
+                    setError(errorText(e));
+                  }
+                }}
+              >
+                <Square size={11} fill="currentColor" /> Stop
+              </button>
+            )}
+            <button
+              type="button"
+              className="send-button"
+              data-testid={`send-${id}`}
+              title={running ? "Steer Codex" : "Send message"}
+              aria-label={running ? "Steer Codex" : "Send message"}
+              disabled={!draft.trim() || sending || !detail}
+              onClick={send}
+            >
+              {sending ? <LoaderCircle size={15} className="spin" /> : <ArrowRight size={17} />}
+            </button>
           </div>
         </div>
       </div>

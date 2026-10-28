@@ -79,6 +79,13 @@ function thread(id = "thread-a"): Thread {
   };
 }
 
+function activeThread(id = "thread-a"): Thread {
+  const active = thread(id);
+  active.status = { type: "active" };
+  active.turns.push({ id: "active-turn", status: "inProgress", items: [] });
+  return active;
+}
+
 function pending(
   method: string,
   params: Record<string, unknown> = {},
@@ -362,6 +369,174 @@ Deno.test("one chat cannot accidentally submit duplicate concurrent turns", asyn
     await first;
     await f.bridge.turn("thread-a", { text: "Allowed after first finishes" });
     assert.equal(f.rpc.calls.filter((call) => call.method === "turn/start").length, 2);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("steering appends exact input to the expected turn without resuming or changing profiles", async () => {
+  const f = await fixture();
+  try {
+    f.bridge.managed.add("thread-a");
+    const profile: ChatProfile = { model: "deep-model", effort: "ultra" };
+    await f.bridge.store.set("thread-a", profile);
+    f.rpc.handler = ({ method }) =>
+      method === "thread/read" ? { thread: activeThread() } : { turnId: "active-turn" };
+    const text = "  Change direction\nKeep `literal code` and $HOME  ";
+    assert.deepEqual(
+      await f.bridge.steer("thread-a", {
+        text,
+        turnId: "active-turn",
+        model: "unknown-model",
+        effort: "invented",
+      }),
+      { turnId: "active-turn" },
+    );
+    assert.deepEqual(f.rpc.calls, [
+      { method: "thread/read", params: { threadId: "thread-a", includeTurns: true } },
+      {
+        method: "turn/steer",
+        params: {
+          threadId: "thread-a",
+          expectedTurnId: "active-turn",
+          input: [{ type: "text", text, text_elements: [] }],
+        },
+      },
+    ]);
+    const reloaded = new ProfileStore(f.directory);
+    await reloaded.load();
+    assert.deepEqual(reloaded.get("thread-a"), profile);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("invalid steering input is rejected before any runtime request", async () => {
+  const f = await fixture();
+  try {
+    for (
+      const body of [
+        { text: " \n ", turnId: "active-turn" },
+        { text: "x".repeat(200001), turnId: "active-turn" },
+        { text: "Focus here" },
+        { text: "Focus here", turnId: 42 },
+        { text: "Focus here", turnId: " " },
+        { text: "Focus here", turnId: "x".repeat(201) },
+      ]
+    ) {
+      await assert.rejects(f.bridge.steer("thread-a", body), isHttpError(400));
+    }
+    assert.deepEqual(f.rpc.calls, []);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("steering never acquires another client's thread or falls back to a new turn", async () => {
+  const f = await fixture();
+  try {
+    await assert.rejects(
+      f.bridge.steer("thread-a", { text: "Change course", turnId: "active-turn" }),
+      isHttpError(409, "owned_elsewhere"),
+    );
+    assert.equal(f.rpc.calls.length, 0);
+    f.bridge.managed.add("thread-a");
+    f.rpc.handler = () => ({ thread: activeThread() });
+    await assert.rejects(
+      f.bridge.steer("thread-a", { text: "Change course", turnId: "previous-turn" }),
+      isHttpError(409, "stale_turn"),
+    );
+    f.rpc.handler = () => ({ thread: thread() });
+    await assert.rejects(
+      f.bridge.steer("thread-a", { text: "Change course", turnId: "old-turn" }),
+      isHttpError(409, "stale_turn"),
+    );
+    assert(f.rpc.calls.every((call) => call.method === "thread/read"));
+    assert.equal(f.bridge.store.get("thread-a"), undefined);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("a turn completing during steering returns a conflict without starting replacement work", async () => {
+  const f = await fixture();
+  try {
+    f.bridge.managed.add("thread-a");
+    f.rpc.handler = ({ method }) => {
+      if (method === "thread/read") return { thread: activeThread() };
+      throw new Error("No active turn to steer");
+    };
+    await assert.rejects(
+      f.bridge.steer("thread-a", { text: "Change course", turnId: "active-turn" }),
+      isHttpError(409, "stale_turn"),
+    );
+    assert.deepEqual(f.rpc.calls.map((call) => call.method), ["thread/read", "turn/steer"]);
+    f.rpc.handler = ({ method }) =>
+      method === "thread/read" ? { thread: activeThread() } : { turnId: "active-turn" };
+    assert.deepEqual(
+      await f.bridge.steer("thread-a", { text: "Try again", turnId: "active-turn" }),
+      { turnId: "active-turn" },
+      "A failed steering request must release the per-chat lock",
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("steering serializes chat mutations while other chats remain independent", async () => {
+  const f = await fixture();
+  try {
+    f.bridge.managed.add("thread-a");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => release = resolve);
+    const original = f.rpc.handler;
+    f.rpc.handler = async (call) => {
+      if (call.method === "turn/steer") {
+        await gate;
+        return { turnId: "active-turn" };
+      }
+      if (call.method === "thread/read" && call.params.threadId === "thread-a") {
+        return { thread: activeThread() };
+      }
+      return await original(call);
+    };
+    const first = f.bridge.steer("thread-a", { text: "First steer", turnId: "active-turn" });
+    await assert.rejects(
+      f.bridge.steer("thread-a", { text: "Duplicate", turnId: "active-turn" }),
+      isHttpError(409, "busy"),
+    );
+    await assert.rejects(
+      f.bridge.turn("thread-a", { text: "Start another turn" }),
+      isHttpError(409, "busy"),
+    );
+    await assert.rejects(
+      f.bridge.setProfile("thread-a", { model: "quick-model", effort: "medium" }),
+      isHttpError(409, "busy"),
+    );
+    await f.bridge.turn("thread-b", { text: "Independent work" });
+    release();
+    await first;
+    assert.equal(f.rpc.calls.filter((call) => call.method === "turn/steer").length, 1);
+    assert.equal(f.rpc.calls.filter((call) => call.method === "turn/start").length, 1);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("stale send state cannot start a second turn while a chat is active", async () => {
+  const f = await fixture();
+  try {
+    f.rpc.handler = () => ({ thread: activeThread() });
+    await assert.rejects(
+      f.bridge.turn("thread-a", { text: "Continue" }),
+      isHttpError(409, "owned_elsewhere"),
+    );
+    f.bridge.managed.add("thread-a");
+    await assert.rejects(
+      f.bridge.turn("thread-a", { text: "Continue" }),
+      isHttpError(409, "active_turn"),
+    );
+    assert(f.rpc.calls.every((call) => call.method === "thread/read"));
   } finally {
     await f.cleanup();
   }

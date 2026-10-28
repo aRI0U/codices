@@ -148,6 +148,8 @@ const billingSummary: BillingSummary = {
 const requests = new Map<string, PendingRequest>();
 const received: { path: string; body: Record<string, unknown> }[] = [];
 let createdCount = 0;
+let turnCount = 0;
+let finishBeforeNextSteer = false;
 const clients = new Set<ReadableStreamDefaultController<Uint8Array>>();
 const encoder = new TextEncoder();
 function emit(event: ServerEvent) {
@@ -248,6 +250,29 @@ const server = Deno.serve(
           profiles[id] = body as unknown as ChatProfile;
           return json({ profile: profiles[id] });
         }
+        if (action === "steer") {
+          const turn = threads[id].turns.at(-1);
+          if (finishBeforeNextSteer && turn) {
+            finishBeforeNextSteer = false;
+            turn.status = "completed";
+            threads[id].status = { type: "idle" };
+            notification("turn/completed", { threadId: id, turn });
+          }
+          if (!turn || turn.status !== "inProgress" || turn.id !== body.turnId) {
+            return json(
+              { error: "The active turn has finished. Send again to start a new turn." },
+              409,
+            );
+          }
+          const item = {
+            id: `steering-user-${turn.items.length}`,
+            type: "userMessage",
+            content: [{ type: "text", text: String(body.text) }],
+          };
+          turn.items.push(item);
+          notification("item/completed", { threadId: id, turnId: turn.id, item });
+          return json({ turnId: turn.id });
+        }
         if (action === "turns") {
           if (String(body.text).includes("simulate failure")) {
             return json({
@@ -256,10 +281,10 @@ const server = Deno.serve(
             }, 409);
           }
           const turn: Turn = {
-            id: `new-turn-${id}`,
+            id: `new-turn-${id}-${++turnCount}`,
             status: "inProgress",
             items: [{
-              id: `new-user-${id}`,
+              id: `new-user-${id}-${turnCount}`,
               type: "userMessage",
               content: [{ type: "text", text: String(body.text) }],
             }],
@@ -271,11 +296,11 @@ const server = Deno.serve(
             notification("item/agentMessage/delta", {
               threadId: id,
               turnId: turn.id,
-              itemId: `new-answer-${id}`,
+              itemId: `new-answer-${turn.id}`,
               delta: "Streamed verification passed.",
             });
             turn.items.push({
-              id: `new-answer-${id}`,
+              id: `new-answer-${turn.id}`,
               type: "agentMessage",
               text: "Streamed verification passed.",
             });
@@ -773,6 +798,106 @@ try {
     "Reload should recover persisted token usage without double counting",
   );
   console.log("✓ Reload restores panes and drafts; sends use the selected per-chat profile");
+
+  const activeTurn: Turn = {
+    id: "steering-active-alpha",
+    status: "inProgress",
+    items: [{
+      id: "steering-answer",
+      type: "agentMessage",
+      text: "Working on the current request.",
+    }],
+  };
+  threads.alpha.turns.push(activeTurn);
+  threads.alpha.status = { type: "active" };
+  notification("turn/started", { threadId: "alpha", turn: activeTurn });
+  await browser.waitFor(
+    `document.querySelector('[data-testid="send-alpha"]')?.getAttribute('aria-label') === 'Steer Codex' && document.querySelector('[data-testid="chat-pane-alpha"] [aria-label="Stop Codex"]')`,
+    "Working chats should offer both steering and Stop",
+  );
+  const startsBeforeSteer = received.filter((entry) =>
+    entry.path === "/api/threads/alpha/turns"
+  ).length;
+  const turnsBeforeSteer = threads.alpha.turns.length;
+  await browser.fill(testId("composer-alpha"), "Focus on the failing tests first.");
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    text: "\r",
+  });
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+  });
+  await browser.waitFor(
+    `document.querySelector('[data-testid="composer-alpha"]')?.value === '' && document.querySelector('[data-testid="chat-pane-alpha"] .pane-transcript')?.innerText.includes('Focus on the failing tests first.')`,
+    "Steering should clear the accepted draft and show its message in the active transcript",
+  );
+  const steering = received.filter((entry) => entry.path === "/api/threads/alpha/steer");
+  assert.equal(steering.length, 1, "Enter should steer exactly once while Codex is working");
+  assert.deepEqual(steering[0].body, {
+    text: "Focus on the failing tests first.",
+    turnId: activeTurn.id,
+  });
+  assert.equal(
+    threads.alpha.turns.length,
+    turnsBeforeSteer,
+    "Steering stays inside the active turn",
+  );
+  assert.equal(activeTurn.status, "inProgress", "Steering must keep the current work running");
+  assert.equal(
+    received.filter((entry) => entry.path === "/api/threads/alpha/turns").length,
+    startsBeforeSteer,
+    "Steering must not start another turn",
+  );
+  assert.equal(received.filter((entry) => entry.path.endsWith("/interrupt")).length, 0);
+  assert.equal(
+    await browser.evaluate(`document.querySelector('[data-testid="composer-beta"]').value`),
+    "simulate failure",
+    "Steering one chat must preserve another chat's draft",
+  );
+
+  finishBeforeNextSteer = true;
+  await browser.fill(testId("composer-alpha"), "Retain this guidance if the turn finishes.");
+  await browser.click(testId("send-alpha"));
+  await browser.waitFor(
+    visible("The active turn has finished. Send again to start a new turn."),
+    "A turn finishing before steering is accepted should show a useful error",
+  );
+  assert.equal(
+    await browser.evaluate(`document.querySelector('[data-testid="composer-alpha"]').value`),
+    "Retain this guidance if the turn finishes.",
+    "Rejected steering must preserve the unsent draft",
+  );
+  assert.equal(
+    received.filter((entry) => entry.path === "/api/threads/alpha/turns").length,
+    startsBeforeSteer,
+    "Rejected steering must not silently start another turn",
+  );
+  await browser.waitFor(
+    `document.querySelector('[data-testid="send-alpha"]')?.getAttribute('aria-label') === 'Send message'`,
+    "Completed work should restore ordinary sending",
+  );
+  await browser.click(testId("send-alpha"));
+  await browser.waitFor(
+    `document.querySelector('[data-testid="composer-alpha"]')?.value === ''`,
+    "A retained steering draft should be sendable as the next turn after completion",
+  );
+  assert.equal(
+    received.filter((entry) => entry.path === "/api/threads/alpha/turns").length,
+    startsBeforeSteer + 1,
+  );
+  assert.equal(
+    received.filter((entry) => entry.path === "/api/threads/alpha/turns").at(-1)!.body.text,
+    "Retain this guidance if the turn finishes.",
+  );
+  console.log(
+    "✓ Enter steers active work; Stop stays available; rejected steering preserves drafts",
+  );
 
   await browser.click(testId("thread-entry-delta"));
   await browser.waitFor(

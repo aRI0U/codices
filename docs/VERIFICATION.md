@@ -68,7 +68,7 @@ without a native picker, the built-in browser remains available.
 The production bundle is served by the installed `io.codices.local` launch agent on loopback port
 4310. Its health endpoint reports ready. After installing the service, the read-only runtime check
 again found four models and 259 saved chats, and Chrome opened saved transcripts in separate columns
-without browser errors. The full verification task passes **52 tests**. Development startup and the
+without browser errors. The full verification task passes **59 tests**. Development startup and the
 Vite API proxy were also checked against the actual local runtime.
 
 ## Compact interface update
@@ -101,3 +101,15 @@ reload recovery. Token and billing reads do not run inference.
 A read-only probe of the installed runtime confirmed existing-chat token snapshots, per-thread
 backend estimates, and ChatGPT Business account limits. Account spend-control strings have no
 documented currency unit in this protocol, so the UI displays their reported remaining percentage.
+
+## Active-turn steering
+
+Backend checks validate the steering payload and target, preserve chat profiles, reject external
+writers and completed turns, and prevent concurrent conflicting submissions. The browser checks
+Enter steering, a separate Stop button, updates within the same turn, independent drafts, and draft
+retention if completion races submission. A later explicit send starts the next turn.
+
+`deno task test:runtime --steering` creates one disposable read-only chat and immediately steers its
+active turn with a tiny no-tools instruction. The real-runtime check passed with an accepted target,
+one completed turn, saved steering input, and a response reflecting that input. The check archives
+its test chat afterward and never interrupts other chats.

@@ -47,6 +47,12 @@ completion, failure, and interruption are separate outcomes. Approval requests a
 their original RPC IDs and displayed only in the matching conversation. Only explicit user responses
 release them.
 
+Messages sent during managed work use `turn/steer` with the exact `expectedTurnId`; they append to
+the current turn without starting another one or changing its model and effort. Steering uses the
+same per-chat mutation lock as ordinary sends and profile changes. External writers cannot be
+steered by this runtime. Stale turn targets return a conflict and preserve the browser draft;
+completion never silently converts steering into a new turn.
+
 Command and file approvals use exact protocol decisions. Structured questions return answers by
 question ID. Permissions approve only the requested permission object for the current turn. Unknown
 request formats cannot grant access; stop is available to cancel safely. Pending requests replay to
