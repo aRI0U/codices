@@ -344,6 +344,48 @@ const server = Deno.serve(
 
 const testId = (id: string) => `[data-testid="${id}"]`;
 const visible = (text: string) => `document.body.innerText.includes(${JSON.stringify(text)})`;
+async function dragHeader(
+  browser: Browser,
+  sourceSelector: string,
+  targetSelector: string,
+  edge: "before" | "after",
+) {
+  await browser.evaluate(`(() => {
+    const source = document.querySelector(${JSON.stringify(sourceSelector)});
+    if (!source?.draggable) throw new Error("Missing draggable chat or folder header");
+    source.scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
+    const rect = source.getBoundingClientRect();
+    const dataTransfer = new DataTransfer();
+    window.__codicesTestDrag = {source, dataTransfer};
+    source.dispatchEvent(new DragEvent("dragstart", {
+      bubbles: true, cancelable: true, dataTransfer,
+      clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+    }));
+  })()`);
+  await browser.evaluate(`(() => {
+    const target = document.querySelector(${JSON.stringify(targetSelector)});
+    if (!target) throw new Error("Missing header drop target");
+    target.scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
+    const rect = target.getBoundingClientRect();
+    const options = {
+      bubbles: true, cancelable: true,
+      dataTransfer: window.__codicesTestDrag.dataTransfer,
+      clientX: rect.left + rect.width * ${edge === "before" ? 0.25 : 0.75},
+      clientY: rect.top + rect.height / 2,
+    };
+    target.dispatchEvent(new DragEvent("dragover", options));
+    target.dispatchEvent(new DragEvent("drop", options));
+  })()`);
+  await browser.evaluate(`(() => {
+    const {source, dataTransfer} = window.__codicesTestDrag;
+    source.dispatchEvent(new DragEvent("dragend", {bubbles: true, dataTransfer}));
+    delete window.__codicesTestDrag;
+  })()`);
+}
+const paneOrder =
+  `[...document.querySelectorAll('.chat-pane')].map((pane) => pane.id.slice('pane-'.length))`;
+const orderIs = (order: string[]) =>
+  `JSON.stringify(${paneOrder}) === ${JSON.stringify(JSON.stringify(order))}`;
 let browser: Browser | undefined;
 try {
   browser = await Browser.launch();
@@ -1014,6 +1056,105 @@ try {
     5,
     "Reloading, receiving events, changing settings, and creating chats must not open HTML files",
   );
+
+  await browser.fill(testId("composer-alpha"), "Preserve the alpha draft while moving chats.");
+  await browser.fill(testId("composer-delta"), "Preserve the focused delta draft.");
+  const widthsBeforeReorder = await browser.evaluate<Record<string, string>>(
+    `Object.fromEntries([...document.querySelectorAll('.chat-pane')].map((pane) => [pane.id, pane.style.width]))`,
+  );
+  assert.deepEqual(await browser.evaluate(paneOrder), [
+    "alpha",
+    "delta",
+    "gamma2",
+    "beta",
+    "shadow",
+    "gamma",
+  ]);
+  await dragHeader(browser, testId("chat-drag-delta"), testId("chat-drop-alpha"), "before");
+  await browser.waitFor(
+    orderIs(["delta", "alpha", "gamma2", "beta", "shadow", "gamma"]),
+    "Dragging a chat header should reorder chats within its working folder",
+  );
+  assert.equal(
+    await browser.evaluate(`document.querySelector('.chat-pane.focused')?.id`),
+    "pane-delta",
+    "Moving a focused chat should keep that conversation focused",
+  );
+  await dragHeader(browser, testId("chat-drag-delta"), testId("chat-drop-beta"), "after");
+  assert.deepEqual(
+    await browser.evaluate(paneOrder),
+    ["delta", "alpha", "gamma2", "beta", "shadow", "gamma"],
+    "Dragging a chat across folders must not change its cwd or split a folder group",
+  );
+  await dragHeader(
+    browser,
+    '[data-testid="workspace-drag"][data-cwd="/tmp/projects/alpha"]',
+    '[data-testid="workspace-drop"][data-cwd="/tmp/projects/beta"]',
+    "after",
+  );
+  const reordered = ["beta", "delta", "alpha", "gamma2", "shadow", "gamma"];
+  await browser.waitFor(
+    orderIs(reordered),
+    "Dragging a folder header should move the whole folder group with its internal order",
+  );
+  assert.equal(
+    await browser.evaluate(`document.querySelector('.chat-pane.focused')?.id`),
+    "pane-delta",
+    "Moving a folder group should preserve the focused conversation",
+  );
+  await browser.evaluate(`(() => {
+    const target = document.querySelector('[data-testid="chat-drop-alpha"]');
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData("text/plain", "beta");
+    target.dispatchEvent(new DragEvent("dragover", {bubbles: true, cancelable: true, dataTransfer}));
+    target.dispatchEvent(new DragEvent("drop", {bubbles: true, cancelable: true, dataTransfer}));
+  })()`);
+  assert.deepEqual(
+    await browser.evaluate(paneOrder),
+    reordered,
+    "Dropping external text must not reorder chats",
+  );
+  assert.deepEqual(
+    await browser.evaluate(
+      `Object.fromEntries([...document.querySelectorAll('.chat-pane')].map((pane) => [pane.id, pane.style.width]))`,
+    ),
+    widthsBeforeReorder,
+    "Reordering must preserve each column's width",
+  );
+  assert.equal(
+    await browser.evaluate(`document.querySelector('[data-testid="composer-alpha"]').value`),
+    "Preserve the alpha draft while moving chats.",
+  );
+  assert.equal(
+    await browser.evaluate(`document.querySelector('[data-testid="composer-delta"]').value`),
+    "Preserve the focused delta draft.",
+  );
+  await browser.navigate(`http://127.0.0.1:${server.addr.port}`);
+  await browser.waitFor(
+    `${
+      orderIs(reordered)
+    } && [...document.querySelectorAll('.chat-pane')].every((pane) => !pane.querySelector('.pane-loading'))`,
+    "Reordered chats and folder groups should survive a reload",
+  );
+  assert.deepEqual(
+    await browser.evaluate(
+      `Object.fromEntries([...document.querySelectorAll('.chat-pane')].map((pane) => [pane.id, pane.style.width]))`,
+    ),
+    widthsBeforeReorder,
+  );
+  assert.equal(
+    await browser.evaluate(`document.querySelector('[data-testid="composer-alpha"]').value`),
+    "Preserve the alpha draft while moving chats.",
+    "Reloading the reordered layout should preserve unsent drafts",
+  );
+  await browser.evaluate(
+    'window.dispatchEvent(new KeyboardEvent("keydown", {key:"1", metaKey:true, bubbles:true}))',
+  );
+  await browser.waitFor(
+    'document.activeElement?.id === "composer-beta"',
+    "Chat shortcuts should follow the reordered visual columns after reload",
+  );
+  console.log("✓ Dragged chats and folder groups keep their order, focus, widths, and drafts");
 
   // Let the new-pane focus scroll settle before capturing the initial workspace edge.
   await browser.evaluate(`new Promise((resolve) => setTimeout(() => {

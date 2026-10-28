@@ -39,6 +39,7 @@ the production service before starting development on the same API port.
   account limits, and available credit information.
 - Answer approvals and questions inline, or stop a running turn.
 - Send guidance while Codex works to steer its active turn without interrupting it.
+- Drag chat titles to reorder chats within a folder; drag folder names to move whole groups.
 - Find attention states, unread activity, and jump to the latest output without losing your place.
 - Restore open panels, widths, and unsent drafts after a browser reload.
 
@@ -70,6 +71,9 @@ when available and are labeled as estimates. Missing figures appear as unreporte
 Chat inputs disable spellcheck, autocorrect, and automatic capitalization. While Codex is working,
 Enter and the Send button steer that turn; Stop remains a separate action. If the turn finishes
 before guidance is accepted, the draft stays available for another send.
+
+Chat options also include Move chat left/right. Reordering preserves column widths and unsent
+drafts, and the order is saved across reloads.
 
 ## Local deployment
 

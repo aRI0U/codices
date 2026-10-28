@@ -87,6 +87,12 @@ within each folder and keyboard shortcuts follow the displayed order. Theme and 
 preferences are browser-local. Dark is the initial theme; all surfaces use shared semantic tokens
 for both dark and light modes.
 
+Chat titles are drag handles for ordering panes within a folder; folder names move whole groups.
+Both operations update the existing saved panel layout while preserving pane IDs, widths, and
+drafts. Drops use an internal drag source, exact cwd identity, and a before/after insertion edge.
+Cross-folder chat drops and external content cannot change the layout. Chat menu actions provide the
+same within-folder moves without dragging. Number shortcuts follow the resulting visible order.
+
 The explicit `POST /api/open-vscode` action validates and canonicalizes an existing directory before
 passing it as one argument to the operating system’s editor launcher. It never uses shell text.
 Loading history and creating chats do not invoke the editor.

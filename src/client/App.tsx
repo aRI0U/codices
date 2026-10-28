@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type DragEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   Bell,
   Code2,
@@ -19,9 +19,21 @@ import { errorText } from "./utils.ts";
 import ChatPane from "./ChatPane.tsx";
 import Launcher from "./Launcher.tsx";
 import ChatHistory from "./ChatHistory.tsx";
-import { groupByCwd, workspaceLabel } from "./groups.ts";
+import { type DropEdge, groupByCwd, moveChat, moveWorkspace, workspaceLabel } from "./groups.ts";
 
 type Panel = { id: string; width: number };
+type LayoutDrag = { kind: "chat"; id: string; cwd: string } | { kind: "workspace"; cwd: string };
+type LayoutDrop = { kind: "chat"; id: string; edge: DropEdge } | {
+  kind: "workspace";
+  cwd: string;
+  edge: DropEdge;
+};
+const REORDER_TYPE = "application/x-codices-reorder";
+
+function dropEdge(event: DragEvent<HTMLElement>): DropEdge {
+  const bounds = event.currentTarget.getBoundingClientRect();
+  return event.clientX < bounds.left + bounds.width / 2 ? "before" : "after";
+}
 
 export default function App() {
   const hasSavedLayout = useRef(readStorage<Panel[] | null>("panels", null) !== null);
@@ -51,14 +63,15 @@ export default function App() {
   );
   const [shortcuts, setShortcuts] = useState(false);
   const [notify, setNotify] = useState(false);
+  const [dragging, setDragging] = useState<LayoutDrag | null>(null);
+  const [dropTarget, setDropTarget] = useState<LayoutDrop | null>(null);
+  const dragSource = useRef<LayoutDrag | null>(null);
   const detailsRef = useRef(details);
   detailsRef.current = details;
   const panelsRef = useRef(panels);
-  const panelGroups = groupByCwd(
-    panels,
-    (panel) =>
-      details[panel.id]?.thread.cwd ?? threads.find((thread) => thread.id === panel.id)?.cwd ?? "",
-  );
+  const cwdOf = (panel: Panel) =>
+    details[panel.id]?.thread.cwd ?? threads.find((thread) => thread.id === panel.id)?.cwd ?? "";
+  const panelGroups = groupByCwd(panels, cwdOf);
   const displayed = panelGroups.flatMap((group) => group.items);
   panelsRef.current = displayed;
   const focusRef = useRef(focused);
@@ -66,6 +79,57 @@ export default function App() {
   const revisions = useRef<Record<string, number>>({});
   const initialized = useRef(false);
   const listRequest = useRef(0);
+  const endDrag = () => {
+    dragSource.current = null;
+    setDragging(null);
+    setDropTarget(null);
+  };
+  const startDrag = (event: DragEvent<HTMLElement>, source: LayoutDrag) => {
+    if (!source.cwd) {
+      event.preventDefault();
+      return;
+    }
+    event.stopPropagation();
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData(REORDER_TYPE, JSON.stringify(source));
+    dragSource.current = source;
+    setDragging(source);
+  };
+  const canDrop = (event: DragEvent<HTMLElement>, target: LayoutDrag) => {
+    const source = dragSource.current;
+    return !!source && !!target.cwd && event.dataTransfer.types.includes(REORDER_TYPE) &&
+      source.kind === target.kind &&
+      (source.kind === "chat" && target.kind === "chat"
+        ? source.cwd === target.cwd && source.id !== target.id
+        : source.cwd !== target.cwd);
+  };
+  const dragOver = (event: DragEvent<HTMLElement>, target: LayoutDrag) => {
+    if (!canDrop(event, target)) {
+      if (dragSource.current) event.dataTransfer.dropEffect = "none";
+      setDropTarget(null);
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    setDropTarget({ ...target, edge: dropEdge(event) });
+  };
+  const leaveDrag = (event: DragEvent<HTMLElement>) => {
+    const related = event.relatedTarget;
+    if (!(related instanceof Node) || !event.currentTarget.contains(related)) setDropTarget(null);
+  };
+  const drop = (event: DragEvent<HTMLElement>, target: LayoutDrag) => {
+    const source = dragSource.current;
+    if (source && canDrop(event, target)) {
+      event.preventDefault();
+      const edge = dropEdge(event);
+      setPanels((old) =>
+        source.kind === "chat" && target.kind === "chat"
+          ? moveChat(old, source.id, target.id, edge, cwdOf)
+          : moveWorkspace(old, source.cwd, target.cwd, edge, cwdOf)
+      );
+    }
+    endDrag();
+  };
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     writeStorage("theme", theme);
@@ -459,13 +523,34 @@ export default function App() {
           {panelGroups.map((group) => (
             <section
               key={group.cwd || "loading"}
-              className="workspace-group"
+              className={`workspace-group ${
+                dragging?.kind === "workspace" && dragging.cwd === group.cwd ? "is-dragging" : ""
+              } ${
+                dropTarget?.kind === "workspace" && dropTarget.cwd === group.cwd
+                  ? `drop-${dropTarget.edge}`
+                  : ""
+              }`}
               data-testid="workspace-group"
               data-cwd={group.cwd}
             >
-              <header className="workspace-group-heading">
+              <header
+                className="workspace-group-heading"
+                data-testid="workspace-drop"
+                data-cwd={group.cwd}
+                onDragOver={(event) => dragOver(event, { kind: "workspace", cwd: group.cwd })}
+                onDragLeave={leaveDrag}
+                onDrop={(event) => drop(event, { kind: "workspace", cwd: group.cwd })}
+              >
                 <FolderOpen size={12} />
-                <span className="workspace-group-name" title={group.cwd}>
+                <span
+                  className="workspace-group-name reorder-handle"
+                  title={`${group.cwd}\nDrag to reorder folder groups`}
+                  data-testid="workspace-drag"
+                  data-cwd={group.cwd}
+                  draggable={!!group.cwd}
+                  onDragStart={(event) => startDrag(event, { kind: "workspace", cwd: group.cwd })}
+                  onDragEnd={endDrag}
+                >
                   {workspaceLabel(group.cwd, panelGroups.map((item) => item.cwd))}
                 </span>
                 <span className="workspace-group-count">{group.items.length}</span>
@@ -496,7 +581,7 @@ export default function App() {
                 )}
               </header>
               <div className="workspace-group-panes">
-                {group.items.map((panel) => (
+                {group.items.map((panel, groupIndex) => (
                   <ChatPane
                     key={panel.id}
                     id={panel.id}
@@ -507,6 +592,32 @@ export default function App() {
                     home={bootstrap?.home}
                     focused={focused === panel.id}
                     unread={unread[panel.id] || 0}
+                    reorder={{
+                      dragging: dragging?.kind === "chat" && dragging.id === panel.id,
+                      dropEdge: dropTarget?.kind === "chat" && dropTarget.id === panel.id
+                        ? dropTarget.edge
+                        : undefined,
+                      onDragStart: (event) =>
+                        startDrag(event, { kind: "chat", id: panel.id, cwd: group.cwd }),
+                      onDragOver: (event) =>
+                        dragOver(event, { kind: "chat", id: panel.id, cwd: group.cwd }),
+                      onDragLeave: leaveDrag,
+                      onDrop: (event) =>
+                        drop(event, { kind: "chat", id: panel.id, cwd: group.cwd }),
+                      onDragEnd: endDrag,
+                      moveLeft: groupIndex > 0
+                        ? () =>
+                          setPanels((old) =>
+                            moveChat(old, panel.id, group.items[groupIndex - 1].id, "before", cwdOf)
+                          )
+                        : undefined,
+                      moveRight: groupIndex < group.items.length - 1
+                        ? () =>
+                          setPanels((old) =>
+                            moveChat(old, panel.id, group.items[groupIndex + 1].id, "after", cwdOf)
+                          )
+                        : undefined,
+                    }}
                     onFocus={() => {
                       setFocused(panel.id);
                       setUnread((old) => ({ ...old, [panel.id]: 0 }));

@@ -471,6 +471,36 @@ kbd {
   min-width: 0;
   height: 100%;
   background: var(--surface);
+  position: relative;
+}
+.reorder-handle[draggable="true"] {
+  cursor: grab;
+  user-select: none;
+}
+.reorder-handle[draggable="true"]:active {
+  cursor: grabbing;
+}
+.workspace-group.is-dragging, .chat-pane.is-dragging {
+  opacity: 0.55;
+}
+.workspace-group.drop-before::before,
+.workspace-group.drop-after::after,
+.chat-pane.drop-before::before,
+.chat-pane.drop-after::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--accent);
+  z-index: 15;
+  pointer-events: none;
+}
+.drop-before::before {
+  left: 0;
+}
+.drop-after::after {
+  right: 0;
 }
 .workspace-group-heading {
   display: flex;

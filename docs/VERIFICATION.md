@@ -68,7 +68,7 @@ without a native picker, the built-in browser remains available.
 The production bundle is served by the installed `io.codices.local` launch agent on loopback port
 4310. Its health endpoint reports ready. After installing the service, the read-only runtime check
 again found four models and 259 saved chats, and Chrome opened saved transcripts in separate columns
-without browser errors. The full verification task passes **59 tests**. Development startup and the
+without browser errors. The full verification task passes **63 tests**. Development startup and the
 Vite API proxy were also checked against the actual local runtime.
 
 ## Compact interface update
@@ -113,3 +113,10 @@ retention if completion races submission. A later explicit send starts the next 
 active turn with a tiny no-tools instruction. The real-runtime check passed with an accepted target,
 one completed turn, saved steering input, and a response reflecting that input. The check archives
 its test chat afterward and never interrupts other chats.
+
+## Chat reordering
+
+Unit checks cover moves within exact folders, whole-folder moves, insertion direction, unchanged
+panel identity and widths, and invalid targets. Browser checks exercise drag events on the actual
+headers: chats move within folders, folders move as groups, invalid and external drops do nothing,
+drafts and focus stay intact, order survives reload, and number shortcuts use the reordered layout.

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type DragEventHandler, useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowRight,
@@ -16,6 +16,7 @@ import { ago, errorText } from "./utils.ts";
 import ModelFields from "./ModelFields.tsx";
 import { RequestCard, Transcript } from "./Transcript.tsx";
 import UsageStrip from "./UsageStrip.tsx";
+import type { DropEdge } from "./groups.ts";
 
 const labels = {
   idle: "Ready",
@@ -40,6 +41,7 @@ export default function ChatPane({
   onRefresh,
   onProfile,
   onArchive,
+  reorder,
 }: {
   id: string;
   index: number;
@@ -55,6 +57,17 @@ export default function ChatPane({
   onRefresh: () => void;
   onProfile: (profile: ChatProfile) => void;
   onArchive: () => void;
+  reorder: {
+    dragging: boolean;
+    dropEdge?: DropEdge;
+    onDragStart: DragEventHandler<HTMLElement>;
+    onDragOver: DragEventHandler<HTMLElement>;
+    onDragLeave: DragEventHandler<HTMLElement>;
+    onDrop: DragEventHandler<HTMLElement>;
+    onDragEnd: () => void;
+    moveLeft?: () => void;
+    moveRight?: () => void;
+  };
 }) {
   const [draft, setDraft] = useState(() => readStorage(`draft:${id}`, ""));
   const [sending, setSending] = useState(false);
@@ -157,13 +170,21 @@ export default function ChatPane({
     <section
       id={`pane-${id}`}
       data-testid={`chat-pane-${id}`}
-      className={`chat-pane ${focused ? "focused" : ""} state-${state}`}
+      className={`chat-pane ${focused ? "focused" : ""} state-${state} ${
+        reorder.dragging ? "is-dragging" : ""
+      } ${reorder.dropEdge ? `drop-${reorder.dropEdge}` : ""}`}
       style={{ width }}
       onPointerDown={onFocus}
       onFocusCapture={onFocus}
       aria-label={detail ? titleOf(detail.thread) : "Loading chat"}
     >
-      <header className="pane-header">
+      <header
+        className="pane-header"
+        data-testid={`chat-drop-${id}`}
+        onDragOver={reorder.onDragOver}
+        onDragLeave={reorder.onDragLeave}
+        onDrop={reorder.onDrop}
+      >
         <div className="pane-title-row">
           <span className="pane-number">{String(index + 1).padStart(2, "0")}</span>
           {renaming
@@ -196,7 +217,16 @@ export default function ChatPane({
               </form>
             )
             : (
-              <h2 title={detail ? titleOf(detail.thread) : "Loading conversation"}>
+              <h2
+                className="reorder-handle"
+                data-testid={`chat-drag-${id}`}
+                title={`${
+                  detail ? titleOf(detail.thread) : "Loading conversation"
+                }\nDrag to reorder chats in this folder`}
+                draggable={!!detail}
+                onDragStart={reorder.onDragStart}
+                onDragEnd={reorder.onDragEnd}
+              >
                 {detail ? titleOf(detail.thread) : "Opening conversation…"}
               </h2>
             )}
@@ -254,6 +284,26 @@ export default function ChatPane({
                     }}
                   >
                     Refresh conversation
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!reorder.moveLeft}
+                    onClick={() => {
+                      setMenu(false);
+                      reorder.moveLeft?.();
+                    }}
+                  >
+                    Move chat left
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!reorder.moveRight}
+                    onClick={() => {
+                      setMenu(false);
+                      reorder.moveRight?.();
+                    }}
+                  >
+                    Move chat right
                   </button>
                   <button
                     type="button"
