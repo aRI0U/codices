@@ -1,6 +1,7 @@
 /** Read-only by default. Optional flags exercise disposable chats; --profiles never runs inference. */
 import assert from "node:assert/strict";
 import type {
+  ApprovalMode,
   Bootstrap,
   ChatProfile,
   ServerEvent,
@@ -58,6 +59,92 @@ console.log(
   `Runtime ready; ${bootstrap.models.length} models; ${ids.size} saved chats; ${archived.data.length} archived chats on first page.`,
 );
 
+if (Deno.args.includes("--permissions")) {
+  assert.equal(
+    bootstrap.capabilities?.approvalModes,
+    true,
+    "Start a server with approval-mode support",
+  );
+  const observed = new Map<string, Record<string, unknown>>();
+  const abort = new AbortController();
+  const response = await fetch(base + "/api/events", { signal: abort.signal });
+  const stream = (async () => {
+    let buffer = "";
+    const decoder = new TextDecoder();
+    for await (const chunk of response.body!) {
+      buffer += decoder.decode(chunk, { stream: true });
+      let boundary: number;
+      while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+        const block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        if (!block.startsWith("data: ")) continue;
+        const event = JSON.parse(block.slice(6)) as ServerEvent;
+        if (event.type === "notification" && event.method === "thread/settings/updated") {
+          observed.set(
+            String(event.params.threadId),
+            event.params.threadSettings as Record<string, unknown>,
+          );
+        }
+      }
+    }
+  })().catch((error) => {
+    if (!abort.signal.aborted) throw error;
+  });
+  let createdId: string | undefined;
+  try {
+    const result = await api<{ thread: ThreadSummary; profile: ChatProfile }>("/threads", {
+      cwd: Deno.cwd(),
+      title: "Codices approval settings verification",
+    });
+    createdId = result.thread.id;
+    assert.equal(result.profile.approvalMode, "auto", "New chats must default to automatic review");
+    const initial = await api<ThreadDetail>(`/threads/${createdId}`);
+    assert.equal(initial.profile.approvalMode, "auto");
+    assert.deepEqual(initial.thread.turns, [], "This check must not run a model");
+    const presets: [ApprovalMode, string, string, string][] = [
+      ["ask", "on-request", "user", "workspaceWrite"],
+      ["auto", "on-request", "auto_review", "workspaceWrite"],
+      ["full", "never", "user", "dangerFullAccess"],
+      ["read-only", "on-request", "user", "readOnly"],
+    ];
+    for (const [mode, policy, reviewer, sandbox] of presets) {
+      observed.delete(createdId);
+      const saved: { profile: ChatProfile; permissionUpdate?: string } = await api<{
+        profile: ChatProfile;
+        permissionUpdate?: string;
+      }>(
+        `/threads/${createdId}/profile`,
+        { approvalMode: mode },
+        "PATCH",
+      );
+      assert.equal(saved.profile.approvalMode, mode);
+      assert.equal(saved.permissionUpdate, "applied");
+      const deadline = Date.now() + 5000;
+      while (!observed.has(createdId) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      const effective = observed.get(createdId);
+      assert.ok(effective, "The runtime must report its actual applied permission settings");
+      assert.equal(effective.approvalPolicy, policy);
+      assert.equal(effective.approvalsReviewer, reviewer);
+      assert.equal((effective.sandboxPolicy as { type: string }).type, sandbox);
+      const reopened: ThreadDetail = await api<ThreadDetail>(`/threads/${createdId}`);
+      assert.equal(reopened.profile.approvalMode, mode);
+      assert.deepEqual(reopened.thread.turns, []);
+    }
+    console.log(
+      "Real permissions passed: automatic default, four applied presets, runtime-confirmed reviewers/sandboxes, saved modes, and no model turns.",
+    );
+  } finally {
+    try {
+      if (createdId) await api(`/threads/${createdId}/archive`, {});
+    } finally {
+      abort.abort();
+      await stream;
+    }
+  }
+}
+
 if (Deno.args.includes("--profiles")) {
   const candidates = bootstrap.models.filter((model) =>
     model.supportedReasoningEfforts.some((entry) =>
@@ -73,6 +160,7 @@ if (Deno.args.includes("--profiles")) {
     model: model.model,
     effort: (nonDefault.find((entry) => entry.reasoningEffort === "low") ?? nonDefault[0])
       .reasoningEffort,
+    approvalMode: "read-only",
   };
   const changed: ChatProfile = {
     model: model.model,
@@ -83,6 +171,7 @@ if (Deno.args.includes("--profiles")) {
         entry.reasoningEffort !== initial.effort
       )!
         .reasoningEffort,
+    approvalMode: "read-only",
   };
   let createdId: string | undefined;
   let failure: unknown;
@@ -182,7 +271,7 @@ if (Deno.args.includes("--inference")) {
       });
       created.push(result.thread.id);
       const detail = await api<ThreadDetail>(`/threads/${result.thread.id}`);
-      assert.deepEqual(detail.profile, { model: model.model, effort });
+      assert.deepEqual(detail.profile, { model: model.model, effort, approvalMode: "read-only" });
       await api(`/threads/${result.thread.id}/turns`, {
         text:
           "Connection smoke test: reply with exactly CODEX_OK. Do not call tools or change files.",

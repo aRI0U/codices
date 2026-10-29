@@ -232,7 +232,11 @@ Deno.test("new chats retain the requested thinking level when startup reports it
       model: "deep-model",
       effort: "ultra",
     });
-    assert.deepEqual(created.profile, { model: "deep-model", effort: "ultra" });
+    assert.deepEqual(created.profile, {
+      model: "deep-model",
+      effort: "ultra",
+      approvalMode: "auto",
+    });
     assert.deepEqual(f.bridge.store.get("fresh-chat"), created.profile);
     assert.equal(f.bridge.managed.has("fresh-chat"), true);
     const reloaded = new ProfileStore(f.directory);

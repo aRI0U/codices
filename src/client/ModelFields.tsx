@@ -1,13 +1,21 @@
-import { ChevronDown, Settings2 } from "lucide-react";
-import type { ChatProfile, Effort, Model } from "../shared/types.ts";
+import { ChevronDown, Settings2, ShieldCheck } from "lucide-react";
+import type { ApprovalMode, ChatProfile, Effort, Model } from "../shared/types.ts";
+
+const approvalDescriptions: Record<ApprovalMode, string> = {
+  ask: "Ask you before actions that need approval.",
+  auto: "Automatically review approval requests while keeping workspace permissions.",
+  full: "Unrestricted access to files and the network.",
+  "read-only": "Read files in a read-only sandbox.",
+};
 
 export default function ModelFields(
-  { models, profile, onChange, id, disabled = false }: {
+  { models, profile, onChange, id, disabled = false, approvalModesEnabled = false }: {
     models: Model[];
     profile: ChatProfile;
     onChange: (profile: ChatProfile) => void;
     id: string;
     disabled?: boolean;
+    approvalModesEnabled?: boolean;
   },
 ) {
   const selected = models.find((m) => m.model === profile.model || m.id === profile.model);
@@ -15,7 +23,7 @@ export default function ModelFields(
   const efforts = defaultModel?.supportedReasoningEfforts || [];
   return (
     <div className="model-fields">
-      <label>
+      <label className="model-choice">
         <Settings2 size={12} />
         <select
           data-testid={`model-select-${id}`}
@@ -25,6 +33,7 @@ export default function ModelFields(
           onChange={(e) => {
             const model = models.find((m) => m.model === e.target.value);
             onChange({
+              ...profile,
               model: e.target.value || null,
               effort: model?.supportedReasoningEfforts.some((r) =>
                   r.reasoningEffort === profile.effort
@@ -45,7 +54,7 @@ export default function ModelFields(
         <ChevronDown size={10} />
       </label>
       <span className="model-divider" />
-      <label>
+      <label className="effort-choice">
         <span className="thinking-symbol">✳</span>
         <select
           data-testid={`effort-select-${id}`}
@@ -71,6 +80,29 @@ export default function ModelFields(
         </select>
         <ChevronDown size={10} />
       </label>
+      {approvalModesEnabled && <span className="model-divider" />}
+      {approvalModesEnabled && (
+        <label className="approval-choice">
+          <ShieldCheck size={12} />
+          <select
+            data-testid={`approval-select-${id}`}
+            aria-label={`Approval mode for ${id}`}
+            title={profile.approvalMode
+              ? approvalDescriptions[profile.approvalMode]
+              : "Keep this chat’s existing permissions until you choose a mode."}
+            disabled={disabled}
+            value={profile.approvalMode || ""}
+            onChange={(e) => onChange({ ...profile, approvalMode: e.target.value as ApprovalMode })}
+          >
+            {!profile.approvalMode && <option value="" disabled>Existing permissions</option>}
+            <option value="ask">Ask for approval</option>
+            <option value="auto">Approve for me</option>
+            <option value="full">Full access</option>
+            <option value="read-only">Read only</option>
+          </select>
+          <ChevronDown size={10} />
+        </label>
+      )}
     </div>
   );
 }

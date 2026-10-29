@@ -54,6 +54,7 @@ export function applyNotification(
       Object.assign(existing, turn, { items: turn.items?.length ? turn.items : existing.items });
     } else next.thread.turns.push({ ...turn, items: turn.items || [] });
     next.thread.status = { type: method === "turn/started" ? "active" : "idle" };
+    if (method === "turn/started") next.permissionUpdate = undefined;
     next.thread.updatedAt = Date.now() / 1000;
     return next;
   }

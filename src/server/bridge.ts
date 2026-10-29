@@ -1,4 +1,5 @@
 import type {
+  ApprovalMode,
   BillingSummary,
   Bootstrap,
   ChatProfile,
@@ -16,6 +17,7 @@ import type {
   Turn,
 } from "../shared/types.ts";
 import { getItemImages, type TranscriptImage } from "../shared/images.ts";
+import { APPROVAL_MODES, approvalPreset } from "../shared/permissions.ts";
 import type { Config } from "./config.ts";
 import { CodexRpc, RpcError, type RpcMessage } from "./rpc.ts";
 import { ProfileStore } from "./store.ts";
@@ -67,6 +69,12 @@ export class Bridge {
   #threadCwds = new Map<string, string>();
   #imageLoads = new Map<string, Promise<ThreadDetail>>();
   #imageText = new Map<string, string>();
+  #activeTurns = new Map<string, string>();
+  #completedTurns = new Map<string, string>();
+  #threadSettingsSupported: boolean | null = null;
+  #turnSettingsSupported: boolean | null = null;
+  #permissionSettings = new Map<string, Record<string, unknown>>();
+  #pendingPermissions = new Map<string, { requiresStart: boolean }>();
 
   constructor(public config: Config, rpc = new CodexRpc()) {
     this.rpc = rpc;
@@ -75,6 +83,7 @@ export class Bridge {
     rpc.onExit = (error) => {
       this.status = { status: "error", error: error.message };
       this.managed.clear();
+      this.#clearPermissionState();
       this.requests.clear();
       this.#tokenUsage.clear();
       this.#billingCache = null;
@@ -113,6 +122,7 @@ export class Bridge {
       this.#threadBillingCache.clear();
       this.#clearImages();
       this.status = { status: "ready", version: info.userAgent };
+      this.#clearPermissionState();
     } catch (error) {
       this.status = {
         status: "error",
@@ -133,6 +143,7 @@ export class Bridge {
       models: this.models,
       account: this.account,
       home: this.config.home,
+      capabilities: { approvalModes: true },
     };
   }
   emit(event: ServerEvent) {
@@ -164,6 +175,23 @@ export class Bridge {
     if (message.method === "thread/tokenUsage/updated" && typeof params.threadId === "string") {
       const usage = normalizeTokenUsage(params.tokenUsage);
       if (usage) this.#tokenUsage.set(params.threadId, usage);
+    }
+    if (message.method === "turn/started" && typeof params.threadId === "string") {
+      const turn = params.turn as Turn | undefined;
+      if (turn?.id) this.#activeTurns.set(params.threadId, turn.id);
+    }
+    if (message.method === "thread/settings/updated" && typeof params.threadId === "string") {
+      const settings = params.threadSettings as Record<string, unknown> | undefined;
+      if (
+        settings && settings.approvalPolicy !== undefined &&
+        settings.approvalsReviewer !== undefined && settings.sandboxPolicy !== undefined
+      ) {
+        this.#permissionSettings.set(params.threadId, {
+          approvalPolicy: settings.approvalPolicy,
+          approvalsReviewer: settings.approvalsReviewer,
+          sandboxPolicy: settings.sandboxPolicy,
+        });
+      }
     }
     if (message.method === "account/rateLimits/updated") {
       const value = normalizeBilling(params, this.account);
@@ -226,6 +254,16 @@ export class Bridge {
       }
     }
     if (message.method === "turn/completed") {
+      const turn = params.turn as Turn | undefined;
+      if (typeof params.threadId === "string" && turn?.id) {
+        this.#completedTurns.set(params.threadId, turn.id);
+        if (this.#activeTurns.get(params.threadId) === turn.id) {
+          this.#activeTurns.delete(params.threadId);
+        }
+        if (this.#pendingPermissions.get(params.threadId)?.requiresStart === false) {
+          this.#pendingPermissions.delete(params.threadId);
+        }
+      }
       for (const key of this.#imageText.keys()) {
         if (key.startsWith(`${params.threadId}\0`)) this.#imageText.delete(key);
       }
@@ -304,11 +342,18 @@ export class Bridge {
         this.#rememberImages(id, item, result.thread.cwd, imageRevision);
       }
     }
+    const profile = this.profile(result.thread);
+    const externalActive = !this.managed.has(id) && profile.approvalMode !== undefined &&
+      (result.thread.status?.type === "active" ||
+        result.thread.turns.at(-1)?.status === "inProgress");
     return {
       thread: result.thread,
-      profile: this.profile(result.thread),
+      profile,
       mode: this.managed.has(id) ? "managed" : "external",
       requests: [...this.requests.values()].filter((r) => r.threadId === id),
+      ...(this.#pendingPermissions.has(id) || externalActive
+        ? { permissionUpdate: "next-turn" as const }
+        : {}),
     };
   }
   #clearImages() {
@@ -452,15 +497,82 @@ export class Bridge {
     this.#threadBillingPending.set(id, read);
     return await read;
   }
+  #clearPermissionState() {
+    this.#activeTurns.clear();
+    this.#completedTurns.clear();
+    this.#permissionSettings.clear();
+    this.#pendingPermissions.clear();
+    this.#threadSettingsSupported = null;
+    this.#turnSettingsSupported = null;
+  }
+  #permissionFields(mode: ApprovalMode, cwd: string) {
+    const { approvalPolicy, approvalsReviewer, sandboxPolicy } = approvalPreset(mode, cwd);
+    return { approvalPolicy, approvalsReviewer, sandboxPolicy };
+  }
+  async #applyApprovalMode(
+    thread: Thread,
+    previous: ApprovalMode | undefined,
+    mode: ApprovalMode,
+  ): Promise<"applied" | "next-turn"> {
+    if (!this.managed.has(thread.id) || this.#threadSettingsSupported === false) return "next-turn";
+    const fields = this.#permissionFields(mode, thread.cwd);
+    const previousSettings = this.#permissionSettings.get(thread.id) ??
+      (previous ? this.#permissionFields(previous, thread.cwd) : undefined);
+    try {
+      await this.rpc.call("thread/settings/update", { threadId: thread.id, ...fields });
+      this.#threadSettingsSupported = true;
+      this.#permissionSettings.set(thread.id, fields);
+    } catch (error) {
+      if (!unsupportedSettingsMethod(error, "thread/settings/update")) throw error;
+      this.#threadSettingsSupported = false;
+      return "next-turn";
+    }
+    if (thread.status?.type !== "active") return "applied";
+    const turnId = this.#activeTurns.get(thread.id);
+    if (!turnId || this.#turnSettingsSupported === false) return "next-turn";
+    try {
+      const result = await this.rpc.call<{ status: string }>("turn/settings/update", {
+        threadId: thread.id,
+        turnId,
+        approvalsReviewer: fields.approvalsReviewer,
+      });
+      this.#turnSettingsSupported = true;
+      // Active turns retain their sandbox. Only reviewer changes between the two
+      // workspace modes can be reported as fully applied to the current turn.
+      return result.status === "applied" && ["ask", "auto"].includes(mode) &&
+          previous !== undefined && ["ask", "auto"].includes(previous)
+        ? "applied"
+        : "next-turn";
+    } catch (error) {
+      if (unsupportedSettingsMethod(error, "turn/settings/update")) {
+        this.#turnSettingsSupported = false;
+        return "next-turn";
+      }
+      // Keep the saved profile and future runtime settings aligned if an active
+      // turn rejects the reviewer change after the thread update succeeded.
+      if (previousSettings) {
+        await this.rpc.call("thread/settings/update", { threadId: thread.id, ...previousSettings });
+        this.#permissionSettings.set(thread.id, previousSettings);
+      }
+      throw error;
+    }
+  }
   validateProfile(body: Record<string, unknown>, previous: ChatProfile): ChatProfile {
     let model = body.model === undefined ? previous.model : body.model;
     let effort = body.effort === undefined ? previous.effort : body.effort;
+    const approvalMode = body.approvalMode === undefined
+      ? previous.approvalMode
+      : body.approvalMode;
     if (model !== null && (typeof model !== "string" || model.length > 200 || !model.trim())) {
       throw new HttpError(400, "Invalid model");
     }
     if (effort !== null && (typeof effort !== "string" || !EFFORTS.has(effort))) {
       throw new HttpError(400, "Invalid thinking level");
     }
+    if (
+      approvalMode !== undefined &&
+      (typeof approvalMode !== "string" || !APPROVAL_MODES.has(approvalMode as ApprovalMode))
+    ) throw new HttpError(400, "Invalid approval mode");
     // Resolve defaults now, then persist the concrete choice for this chat.
     model ??= (this.models.find((m) => m.isDefault) ?? this.models[0])?.model ?? null;
     const catalog = this.models.find((m) => m.model === model);
@@ -471,7 +583,11 @@ export class Bridge {
     ) {
       throw new HttpError(400, `${catalog.displayName} does not support ${effort} thinking`);
     }
-    return { model: model as string | null, effort: effort as Effort | null };
+    return {
+      model: model as string | null,
+      effort: effort as Effort | null,
+      ...(approvalMode === undefined ? {} : { approvalMode: approvalMode as ApprovalMode }),
+    };
   }
   async setProfile(id: string, body: Record<string, unknown>) {
     this.ready();
@@ -481,9 +597,19 @@ export class Bridge {
         threadId: id,
         includeTurns: false,
       });
-      const profile = this.validateProfile(body, this.profile(thread));
+      const previous = this.profile(thread);
+      const profile = this.validateProfile(body, previous);
+      let permissionUpdate = profile.approvalMode !== previous.approvalMode && profile.approvalMode
+        ? await this.#applyApprovalMode(thread, previous.approvalMode, profile.approvalMode)
+        : undefined;
       await this.store.set(id, profile);
-      return { profile };
+      if (permissionUpdate === "next-turn") {
+        this.#pendingPermissions.set(id, {
+          requiresStart: !this.managed.has(id) || this.#threadSettingsSupported !== true,
+        });
+      } else if (permissionUpdate === "applied") this.#pendingPermissions.delete(id);
+      else if (this.#pendingPermissions.has(id)) permissionUpdate = "next-turn";
+      return { profile, ...(permissionUpdate ? { permissionUpdate } : {}) };
     });
   }
   async create(body: Record<string, unknown>) {
@@ -497,28 +623,52 @@ export class Bridge {
     } catch {
       throw new HttpError(400, "The selected folder does not exist or is not accessible");
     }
-    const profile = this.validateProfile(body, { model: null, effort: null });
+    const legacyCustom = body.approvalMode === undefined && body.approvalPolicy === "untrusted";
+    const defaultMode = body.sandbox === "read-only" ? "read-only" : "auto";
+    const profile = this.validateProfile(body, {
+      model: null,
+      effort: null,
+      ...(legacyCustom ? {} : { approvalMode: defaultMode }),
+    });
     const sandbox = body.sandbox ?? "workspace-write";
-    if (!["workspace-write", "read-only"].includes(String(sandbox))) {
+    if (
+      !["workspace-write", "read-only"].includes(String(sandbox)) &&
+      !(profile.approvalMode === "full" && sandbox === "danger-full-access")
+    ) {
       throw new HttpError(400, "Invalid sandbox");
     }
     const approvalPolicy = body.approvalPolicy ?? "on-request";
-    if (!["on-request", "untrusted"].includes(String(approvalPolicy))) {
+    if (
+      !["on-request", "untrusted"].includes(String(approvalPolicy)) &&
+      !(profile.approvalMode === "full" && approvalPolicy === "never")
+    ) {
       throw new HttpError(400, "Invalid approval policy");
     }
+    const preset = profile.approvalMode ? approvalPreset(profile.approvalMode, cwd) : null;
     const result = await this.rpc.call<
       { thread: Thread; model: string; reasoningEffort: Effort | null }
     >("thread/start", {
       cwd,
-      sandbox,
-      approvalPolicy,
+      sandbox: preset?.sandbox ?? sandbox,
+      approvalPolicy: preset?.approvalPolicy ?? approvalPolicy,
+      ...(preset ? { approvalsReviewer: preset.approvalsReviewer } : { approvalsReviewer: "user" }),
       ...(profile.model ? { model: profile.model } : {}),
       ...(profile.effort ? { config: { model_reasoning_effort: profile.effort } } : {}),
     });
     this.managed.add(result.thread.id);
+    this.#permissionSettings.set(
+      result.thread.id,
+      preset ? this.#permissionFields(profile.approvalMode!, cwd) : {
+        approvalPolicy,
+        approvalsReviewer: "user",
+        sandboxPolicy:
+          approvalPreset(sandbox === "read-only" ? "read-only" : "ask", cwd).sandboxPolicy,
+      },
+    );
     const selected = {
       model: profile.model ?? result.model,
       effort: profile.effort ?? result.reasoningEffort,
+      ...(profile.approvalMode ? { approvalMode: profile.approvalMode } : {}),
     };
     await this.store.set(result.thread.id, selected);
     if (typeof body.title === "string" && body.title.trim()) {
@@ -540,11 +690,25 @@ export class Bridge {
       this.#locks.delete(id);
     }
   }
-  async #ensureManaged(id: string) {
+  async #ensureManaged(id: string, profile: ChatProfile, cwd: string) {
     if (this.managed.has(id)) return;
     try {
-      await this.rpc.call("thread/resume", { threadId: id, excludeTurns: true });
+      const preset = profile.approvalMode ? approvalPreset(profile.approvalMode, cwd) : null;
+      await this.rpc.call("thread/resume", {
+        threadId: id,
+        excludeTurns: true,
+        ...(preset
+          ? {
+            sandbox: preset.sandbox,
+            approvalPolicy: preset.approvalPolicy,
+            approvalsReviewer: preset.approvalsReviewer,
+          }
+          : {}),
+      });
       this.managed.add(id);
+      if (preset) {
+        this.#permissionSettings.set(id, this.#permissionFields(profile.approvalMode!, cwd));
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (
@@ -580,13 +744,25 @@ export class Bridge {
         );
       }
       const profile = this.validateProfile(body, this.profile(thread));
-      await this.#ensureManaged(id);
+      await this.#ensureManaged(id, profile, thread.cwd);
+      const preset = profile.approvalMode ? approvalPreset(profile.approvalMode, thread.cwd) : null;
       const result = await this.rpc.call<{ turn: Turn }>("turn/start", {
         threadId: id,
         input: [{ type: "text", text: body.text, text_elements: [] }],
         ...(profile.model ? { model: profile.model } : {}),
         ...(profile.effort ? { effort: profile.effort } : {}),
+        ...(preset
+          ? {
+            approvalPolicy: preset.approvalPolicy,
+            approvalsReviewer: preset.approvalsReviewer,
+            sandboxPolicy: preset.sandboxPolicy,
+          }
+          : {}),
       });
+      if (result.turn.status === "inProgress" && this.#completedTurns.get(id) !== result.turn.id) {
+        this.#activeTurns.set(id, result.turn.id);
+      }
+      this.#pendingPermissions.delete(id);
       await this.store.set(id, profile);
       this.emit({ type: "threadsChanged" });
       return result;
@@ -668,6 +844,10 @@ export class Bridge {
     this.ready();
     const result = await this.rpc.call("thread/archive", { threadId: id });
     this.managed.delete(id);
+    this.#activeTurns.delete(id);
+    this.#completedTurns.delete(id);
+    this.#permissionSettings.delete(id);
+    this.#pendingPermissions.delete(id);
     this.emit({ type: "threadsChanged" });
     return result;
   }
@@ -681,6 +861,15 @@ export class Bridge {
     this.emit({ type: "requestResolved", id });
     return {};
   }
+}
+
+function unsupportedSettingsMethod(error: unknown, method: string): boolean {
+  if (!(error instanceof RpcError)) return false;
+  if (error.code === -32601) return true;
+  return /^(?:unknown|unsupported) method(?:\s|:|$)|^method .+ not found$/i.test(error.message) ||
+    ["`", "'", '"'].some((quote) =>
+      error.message.startsWith(`unknown variant ${quote}${method}${quote}`)
+    );
 }
 
 /** Only recognized request formats can grant access; unknown formats remain safely cancellable. */

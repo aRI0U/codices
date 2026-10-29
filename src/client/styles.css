@@ -1313,6 +1313,18 @@ summary::-webkit-details-marker {
   min-width: 0;
   color: var(--muted);
 }
+.model-fields > .model-choice {
+  flex: 1 1 96px;
+}
+.model-fields > .effort-choice {
+  flex: 0 1 94px;
+}
+.model-fields > .approval-choice {
+  flex: 0 1 117px;
+}
+.model-fields > label > svg, .model-divider {
+  flex-shrink: 0;
+}
 .model-fields select {
   appearance: none;
   background: transparent;
@@ -1320,11 +1332,20 @@ summary::-webkit-details-marker {
   padding: 2px 0;
   font-size: 10px;
   max-width: 165px;
+  min-width: 0;
+  width: 100%;
+  text-overflow: ellipsis;
   cursor: pointer;
   outline-offset: 0;
 }
 .model-fields select:hover {
   color: var(--ink);
+}
+.permission-notice {
+  padding: 0 0 3px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
 }
 select option {
   color: var(--ink);
@@ -1685,20 +1706,6 @@ select option {
 }
 .launcher-profile .model-fields {
   min-height: 27px;
-}
-.sandbox-select {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10px;
-  color: var(--muted);
-}
-.sandbox-select select {
-  appearance: none;
-  background: none;
-  border: 0;
-  padding: 2px 0;
-  font-size: 10px;
 }
 .start-chat-button, .primary-button {
   display: flex;

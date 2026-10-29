@@ -116,7 +116,9 @@ const profiles: Record<string, ChatProfile> = {
   delta: { model: "model-a", effort: "medium" },
   shadow: { model: "model-b", effort: "high" },
 };
+const pendingPermissions = new Set<string>();
 const bootstrap: Bootstrap = {
+  capabilities: { approvalModes: true },
   connection: { status: "ready", version: "test-runtime" },
   home: "/tmp/projects",
   account: { type: "chatgpt", email: "test@example.invalid", planType: "test" },
@@ -314,6 +316,7 @@ const server = Deno.serve(
         profiles[id] = {
           model: model.model,
           effort: body.effort as ChatProfile["effort"] || model.defaultReasoningEffort,
+          approvalMode: (body.approvalMode || "auto") as ChatProfile["approvalMode"],
         };
         return json({ thread, profile: profiles[id] });
       }
@@ -321,12 +324,30 @@ const server = Deno.serve(
       if (match) {
         const [, id, action] = match;
         if (action === "profile") {
-          profiles[id] = body as unknown as ChatProfile;
+          profiles[id] = {
+            ...profiles[id],
+            ...(Object.hasOwn(body, "model") ? { model: body.model as ChatProfile["model"] } : {}),
+            ...(Object.hasOwn(body, "effort")
+              ? { effort: body.effort as ChatProfile["effort"] }
+              : {}),
+            ...(Object.hasOwn(body, "approvalMode")
+              ? { approvalMode: body.approvalMode as ChatProfile["approvalMode"] }
+              : {}),
+          };
           if (id === "gamma" && freshProfileGate) {
             freshProfileRequests++;
             await freshProfileGate;
           }
-          return json({ profile: profiles[id] });
+          const permissionUpdate = threads[id].status.type === "active" &&
+              body.approvalMode === "full"
+            ? "next-turn"
+            : "applied";
+          if (permissionUpdate === "next-turn") pendingPermissions.add(id);
+          else pendingPermissions.delete(id);
+          return json({
+            profile: profiles[id],
+            permissionUpdate,
+          });
         }
         if (action === "steer") {
           const turn = threads[id].turns.at(-1);
@@ -358,6 +379,7 @@ const server = Deno.serve(
               code: "thread_busy",
             }, 409);
           }
+          pendingPermissions.delete(id);
           const turn: Turn = {
             id: `new-turn-${id}-${++turnCount}`,
             status: "inProgress",
@@ -406,6 +428,7 @@ const server = Deno.serve(
         profile: profiles[id],
         mode: "managed",
         requests: [...requests.values()].filter((entry) => entry.threadId === id),
+        ...(pendingPermissions.has(id) ? { permissionUpdate: "next-turn" as const } : {}),
       };
       if (id === "gamma" && freshDetailGate) {
         freshDetailRequests++;
@@ -919,6 +942,32 @@ try {
   );
   console.log("✓ Theme toggles between dark and light and persists across reloads");
 
+  await browser.waitFor(
+    `document.querySelector(${JSON.stringify(testId("approval-select-alpha"))})`,
+    "Each chat should expose an approval-mode selector",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${JSON.stringify(testId("approval-select-alpha"))}).value`,
+    ),
+    "",
+    "Legacy chats should retain their existing permissions until explicitly changed",
+  );
+  for (const mode of ["ask", "auto"]) {
+    await browser.select(testId("approval-select-alpha"), mode);
+    await browser.waitFor(
+      `document.querySelector(${JSON.stringify(testId("approval-select-alpha"))})?.value === ${
+        JSON.stringify(mode)
+      } && !document.querySelector(${JSON.stringify(testId("approval-select-alpha"))})?.disabled`,
+      `Approval mode should save independently: ${mode}`,
+    );
+  }
+  assert.equal(profiles.alpha.approvalMode, "auto");
+  assert.equal(
+    profiles.beta.approvalMode,
+    undefined,
+    "Changing one chat must not alter another's permissions",
+  );
   await browser.select(testId("model-select-alpha"), "model-b");
   await browser.waitFor(
     `document.querySelector(${
@@ -935,6 +984,11 @@ try {
   );
   assert.equal(profiles.alpha.model, "model-b");
   assert.equal(profiles.alpha.effort, "xhigh");
+  assert.equal(
+    profiles.alpha.approvalMode,
+    "auto",
+    "Model and thinking changes must preserve approval mode",
+  );
   assert.equal(profiles.beta.model, "model-a");
   assert.equal(profiles.beta.effort, "low");
   await browser.fill(testId("composer-alpha"), "Independent alpha draft");
@@ -985,6 +1039,10 @@ try {
   );
   console.log("✓ Streaming preserves scroll position and shows a new-activity affordance");
 
+  const approvalTurn: Turn = { id: "approval-mode-turn-beta", status: "inProgress", items: [] };
+  threads.beta.turns.push(approvalTurn);
+  threads.beta.status = { type: "active" };
+  notification("turn/started", { threadId: "beta", turn: approvalTurn });
   const approval: PendingRequest = {
     id: "approval-beta",
     rpcId: 42,
@@ -999,6 +1057,64 @@ try {
     `!!document.querySelector(${JSON.stringify(testId("request-accept-approval-beta"))})`,
     "Inline approval was not displayed",
   );
+  const answersBeforeModeChange = received.filter((entry) =>
+    entry.path.startsWith("/api/requests/")
+  ).length;
+  await browser.select(testId("approval-select-beta"), "auto");
+  await browser.waitFor(
+    `document.querySelector(${
+      JSON.stringify(testId("approval-select-beta"))
+    })?.value === "auto" && !document.querySelector(${
+      JSON.stringify(testId("approval-select-beta"))
+    })?.disabled`,
+    "Approval mode should be changeable while a chat is working",
+  );
+  assert.equal(
+    received.filter((entry) => entry.path.startsWith("/api/requests/")).length,
+    answersBeforeModeChange,
+    "Selecting automatic review must not simulate approval by accepting a pending card",
+  );
+  assert.ok(requests.has(approval.id), "The runtime must retain control over pending approvals");
+  await browser.select(testId("approval-select-beta"), "full");
+  await browser.waitFor(
+    `document.querySelector(${
+      JSON.stringify(testId("permission-notice-beta"))
+    })?.innerText === 'Approval mode applies to the next turn.'`,
+    "A mode change pending the next turn must be labeled honestly",
+  );
+  await browser.navigate(`http://127.0.0.1:${server.addr.port}`);
+  await browser.waitFor(
+    `document.querySelector(${
+      JSON.stringify(testId("approval-select-beta"))
+    })?.value === "full" && document.querySelector(${
+      JSON.stringify(testId("permission-notice-beta"))
+    })?.innerText === 'Approval mode applies to the next turn.'`,
+    "Reopening the app must preserve both the selected mode and its pending-turn notice",
+  );
+  await browser.waitFor(
+    `document.querySelector(${JSON.stringify(testId("request-accept-approval-beta"))})`,
+    "An unresolved approval should remain visible after reopening the app",
+  );
+  assert.equal(
+    received.filter((entry) => entry.path.startsWith("/api/requests/")).length,
+    answersBeforeModeChange,
+    "Reopening a pending permission change must not approve a runtime request",
+  );
+  assert.ok(pendingPermissions.has("beta"));
+  assert.ok(requests.has(approval.id));
+  await browser.select(testId("approval-select-beta"), "auto");
+  await browser.waitFor(
+    `document.querySelector(${
+      JSON.stringify(testId("approval-select-beta"))
+    })?.value === "auto" && !document.querySelector(${
+      JSON.stringify(testId("permission-notice-beta"))
+    })`,
+    "An applied mode change should clear the pending-turn notice",
+  );
+  assert.equal(
+    received.filter((entry) => entry.path.startsWith("/api/requests/")).length,
+    answersBeforeModeChange,
+  );
   await browser.click(testId("request-accept-approval-beta"));
   await browser.waitFor(
     `!document.querySelector(${JSON.stringify(testId("request-accept-approval-beta"))})`,
@@ -1008,6 +1124,16 @@ try {
     received.find((entry) => entry.path === "/api/requests/approval-beta")?.body.decision,
     "accept",
   );
+  approvalTurn.status = "completed";
+  threads.beta.status = { type: "idle" };
+  notification("turn/completed", { threadId: "beta", turn: approvalTurn });
+  await browser.waitFor(
+    `document.querySelector(${
+      JSON.stringify(testId("send-beta"))
+    })?.getAttribute('aria-label') === 'Send message'`,
+    "Completing the approval fixture should restore ordinary sending",
+  );
+  console.log("✓ Approval modes save per chat without auto-clicking pending requests");
   console.log("✓ Inline approval answers reach the runtime and clear the waiting state");
 
   await browser.fill(testId("composer-beta"), "simulate failure");
@@ -1029,6 +1155,13 @@ try {
   await browser.waitFor(
     `document.querySelector(${JSON.stringify(testId("model-select-alpha"))})?.value === "model-b"`,
     "Saved pane or model selection was lost after reload",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${JSON.stringify(testId("approval-select-alpha"))}).value`,
+    ),
+    "auto",
+    "The saved approval mode should survive reopening the app",
   );
   assert.equal(
     await browser.evaluate(
@@ -1104,6 +1237,7 @@ try {
   assert.equal(sent.body.text, "Run\nverification");
   assert.equal(sent.body.model, "model-b");
   assert.equal(sent.body.effort, "xhigh");
+  assert.equal(sent.body.approvalMode, "auto", "New turns should carry the saved approval choice");
   assert.equal(
     received.filter((entry) => entry.path === "/api/threads/alpha/turns").length,
     sendsBefore + 1,
@@ -1132,9 +1266,8 @@ try {
     `document.querySelector('[data-testid="send-alpha"]')?.getAttribute('aria-label') === 'Steer Codex' && document.querySelector('[data-testid="chat-pane-alpha"] [aria-label="Stop Codex"]')`,
     "Working chats should offer both steering and Stop",
   );
-  const startsBeforeSteer = received.filter((entry) =>
-    entry.path === "/api/threads/alpha/turns"
-  ).length;
+  const startsBeforeSteer =
+    received.filter((entry) => entry.path === "/api/threads/alpha/turns").length;
   const turnsBeforeSteer = threads.alpha.turns.length;
   await browser.fill(testId("composer-alpha"), "Focus on the failing tests first.");
   await browser.send("Input.dispatchKeyEvent", {
@@ -1279,6 +1412,30 @@ try {
   console.log("✓ Open panes group by exact folder; VS Code opens only on explicit action");
 
   await browser.click(testId("new-chat-button"));
+  await browser.waitFor(
+    `document.querySelector(${
+      JSON.stringify(testId("approval-select-new-chat"))
+    })?.value === "auto"`,
+    "New chats should default to Approve for me",
+  );
+  assert.deepEqual(
+    await browser.evaluate(
+      `[...document.querySelector(${
+        JSON.stringify(testId("approval-select-new-chat"))
+      }).options].map(option => option.value)`,
+    ),
+    ["ask", "auto", "full", "read-only"],
+    "The approval selector should offer the available permission presets",
+  );
+  for (const mode of ["full", "read-only", "auto"]) {
+    await browser.select(testId("approval-select-new-chat"), mode);
+    assert.equal(
+      await browser.evaluate(
+        `document.querySelector(${JSON.stringify(testId("approval-select-new-chat"))}).value`,
+      ),
+      mode,
+    );
+  }
   await browser.click(".native-picker");
   await browser.waitFor(
     'document.querySelector("#new-folder")?.value === "/tmp/projects/new-project"',
@@ -1299,6 +1456,7 @@ try {
   assert.equal(created.body.cwd, "/tmp/projects/new-project");
   assert.equal(created.body.model, "model-b");
   assert.equal(created.body.effort, "high");
+  assert.equal(created.body.approvalMode, "auto");
   await browser.waitFor(
     `document.querySelector(${JSON.stringify(testId("effort-select-gamma"))})`,
     "A fresh empty chat should show settings before its history read completes",
@@ -1316,6 +1474,13 @@ try {
     ),
     "high",
     "The selected thinking level must be visible before the first history read returns",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${JSON.stringify(testId("approval-select-gamma"))}).value`,
+    ),
+    "auto",
+    "The new pane should immediately display the default automatic-review mode",
   );
   for (let attempt = 0; attempt < 100 && !freshDetailRequests; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1367,6 +1532,7 @@ try {
     "Thinking level should be editable before the first message is sent",
   );
   assert.equal(profiles.gamma.effort, "xhigh");
+  assert.equal(profiles.gamma.approvalMode, "auto");
   assert.equal(threads.gamma.turns.length, 0, "Saving settings must not start a chat turn");
   releaseFreshDetails!();
   freshDetailGate = undefined;
@@ -1397,6 +1563,13 @@ try {
     "model-b",
   );
   assert.equal(threads.gamma.turns.length, 0);
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${JSON.stringify(testId("approval-select-gamma"))}).value`,
+    ),
+    "auto",
+    "Reopening a fresh chat should keep its approval mode",
+  );
   await browser.fill(testId("composer-gamma"), "Use the selected thinking level.");
   await browser.click(testId("send-gamma"));
   await browser.waitFor(
@@ -1406,6 +1579,7 @@ try {
   const firstGammaSend = received.find((entry) => entry.path === "/api/threads/gamma/turns")!;
   assert.equal(firstGammaSend.body.model, "model-b");
   assert.equal(firstGammaSend.body.effort, "xhigh");
+  assert.equal(firstGammaSend.body.approvalMode, "auto");
   console.log(
     "✓ New chats preserve selected settings immediately and allow changes before sending",
   );
@@ -1415,6 +1589,13 @@ try {
     'document.querySelector("#new-folder")?.value === "/tmp/projects/alpha"',
     "Starting a chat in an existing folder should prefill that exact directory",
   );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector(${JSON.stringify(testId("approval-select-new-chat"))}).value`,
+    ),
+    "auto",
+    "Every new-chat launcher should start in Approve for me mode",
+  );
   await browser.fill("#new-title", "Another chat in alpha");
   await browser.click(".start-chat-button");
   await browser.waitFor(
@@ -1423,6 +1604,7 @@ try {
   );
   const createdInFolder = received.filter((entry) => entry.path === "/api/threads").at(-1)!;
   assert.equal(createdInFolder.body.cwd, "/tmp/projects/alpha");
+  assert.equal(createdInFolder.body.approvalMode, "auto");
   assert.equal(
     await browser.evaluate(
       `document.querySelector(${
@@ -1542,6 +1724,25 @@ try {
     "Chat shortcuts should follow the reordered visual columns after reload",
   );
   console.log("✓ Dragged chats and folder groups keep their order, focus, widths, and drafts");
+
+  bootstrap.capabilities = undefined;
+  await browser.navigate(`http://127.0.0.1:${server.addr.port}`);
+  await browser.waitFor(
+    `document.querySelector('[data-testid="model-select-beta"]')`,
+    "Legacy-server compatibility should still load existing chat controls",
+  );
+  assert.equal(
+    await browser.evaluate(`document.querySelectorAll('[data-testid^="approval-select-"]').length`),
+    0,
+    "Approval controls must wait for backend capability confirmation",
+  );
+  bootstrap.capabilities = { approvalModes: true };
+  await browser.navigate(`http://127.0.0.1:${server.addr.port}`);
+  await browser.waitFor(
+    `document.querySelector('[data-testid="approval-select-beta"]')`,
+    "Approval controls should become available when the backend supports them",
+  );
+  console.log("✓ Approval controls wait for backend support during updates");
 
   // Let the new-pane focus scroll settle before capturing the initial workspace edge.
   await browser.evaluate(`new Promise((resolve) => setTimeout(() => {

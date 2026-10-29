@@ -79,8 +79,23 @@ the static server serves the production bundle with canonical-path checks.
 
 Codices uses no shell interpolation for user folder paths or runtime commands. Codex's own policy
 system handles execution permissions. New threads default to workspace-write with on-request
-approvals, with a read-only option in the launcher. Existing threads retain their original policies
-when resumed.
+approvals routed to `auto_review`. The per-chat selector also provides manual review, full access,
+and read-only presets. Older profiles without a selected mode retain their original runtime
+permissions until the user chooses a preset.
+
+Preset meanings follow the
+[official permission-mode documentation](https://learn.chatgpt.com/docs/permission-modes).
+
+Approval modes are saved alongside model and thinking settings. Creation, resume, and turn requests
+apply explicit runtime policies for a selected preset. Managed chats also use
+`thread/settings/update`; reviewer changes during work target the active turn through
+`turn/settings/update`. Sandbox changes during a turn and unsupported live updates show a next-turn
+notice that survives browser reloads. Policy rejections remain errors and do not save a false
+selection. Approval cards are never automatically accepted by Codices; automatic review stays within
+the Codex runtime.
+
+The bootstrap response advertises approval-mode support so a newer frontend does not display those
+controls while an older backend is still running during an update.
 
 ## Deployment choice
 

@@ -42,6 +42,7 @@ export default function ChatPane({
   onProfile,
   onArchive,
   reorder,
+  approvalModesEnabled = false,
 }: {
   id: string;
   index: number;
@@ -55,8 +56,9 @@ export default function ChatPane({
   onClose: () => void;
   onResize: (width: number) => void;
   onRefresh: () => void;
-  onProfile: (profile: ChatProfile) => void;
+  onProfile: (profile: ChatProfile, permissionUpdate?: "applied" | "next-turn") => void;
   onArchive: () => void;
+  approvalModesEnabled?: boolean;
   reorder: {
     dragging: boolean;
     dropEdge?: DropEdge;
@@ -72,6 +74,7 @@ export default function ChatPane({
   const [draft, setDraft] = useState(() => readStorage(`draft:${id}`, ""));
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [permissionNotice, setPermissionNotice] = useState("");
   const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState("");
@@ -87,6 +90,11 @@ export default function ChatPane({
   const initialScroll = useRef(false);
   const [newEvents, setNewEvents] = useState(0);
   const prevItems = useRef("");
+  useEffect(() => {
+    setPermissionNotice(
+      detail?.permissionUpdate === "next-turn" ? "Approval mode applies to the next turn." : "",
+    );
+  }, [detail?.permissionUpdate]);
   useEffect(() => {
     writeStorage(`draft:${id}`, draft);
   }, [draft, id]);
@@ -140,6 +148,7 @@ export default function ChatPane({
         running ? { text, turnId: activeTurn!.id } : { text, ...detail.profile },
       );
       setDraft((current) => current === text ? "" : current);
+      if (!running) setPermissionNotice("");
       // Notifications may arrive before the HTTP response; refresh canonical history instead of overwriting them.
       onRefresh();
       jumpLatest();
@@ -155,11 +164,19 @@ export default function ChatPane({
     setSaving(true);
     setError("");
     try {
-      const result = await api<{ profile: ChatProfile }>(`/threads/${id}/profile`, {
+      const result = await api<{
+        profile: ChatProfile;
+        permissionUpdate?: "applied" | "next-turn";
+      }>(`/threads/${id}/profile`, {
         method: "PATCH",
         body: JSON.stringify(profile),
       });
-      onProfile(result.profile);
+      onProfile(result.profile, result.permissionUpdate);
+      if (profile.approvalMode !== detail.profile.approvalMode) {
+        setPermissionNotice(
+          result.permissionUpdate === "next-turn" ? "Approval mode applies to the next turn." : "",
+        );
+      }
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -427,7 +444,17 @@ export default function ChatPane({
             onChange={updateProfile}
             id={id}
             disabled={saving}
+            approvalModesEnabled={approvalModesEnabled}
           />
+        )}
+        {permissionNotice && (
+          <div
+            className="permission-notice"
+            role="status"
+            data-testid={`permission-notice-${id}`}
+          >
+            {permissionNotice}
+          </div>
         )}
         <div className={`composer-box ${running ? "working" : ""}`}>
           <textarea

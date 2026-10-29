@@ -85,3 +85,17 @@ Deno.test("attention classification follows pending input, busy flags, and faile
   );
   assert.equal(titleOf({ name: "  ", preview: "First line\nSecond line" }), "First line");
 });
+
+Deno.test("pending approval changes clear when a new turn starts, preserving older snapshots", () => {
+  const pending = detail();
+  pending.permissionUpdate = "next-turn";
+  const completed = applyNotification(pending, "turn/completed", {
+    turn: { id: "old-turn", status: "completed", items: [] },
+  });
+  assert.equal(completed.permissionUpdate, "next-turn");
+  const started = applyNotification(completed, "turn/started", {
+    turn: { id: "new-turn", status: "inProgress", items: [] },
+  });
+  assert.equal(started.permissionUpdate, undefined);
+  assert.equal(pending.permissionUpdate, "next-turn");
+});

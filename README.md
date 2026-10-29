@@ -33,6 +33,8 @@ the production service before starting development on the same API port.
 - Start chats in a folder using the native picker or the built-in folder browser; see Git branch
   information.
 - Set model and thinking level per chat. Reopening a chat restores its profile.
+- Choose an approval mode per chat. New chats default to **Approve for me**; Ask for approval, Full
+  access, and Read only are also available.
 - Read streaming responses, expandable tool calls, terminal output, and file diffs.
 - Click mentioned HTML files to open them in your default browser, including relative file paths.
 - See plots and image attachments inline; click an image to enlarge it inside Codices.

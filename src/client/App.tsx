@@ -589,6 +589,7 @@ export default function App() {
                     width={panel.width}
                     detail={details[panel.id]}
                     models={bootstrap?.models || []}
+                    approvalModesEnabled={bootstrap?.capabilities?.approvalModes === true}
                     home={bootstrap?.home}
                     focused={focused === panel.id}
                     unread={unread[panel.id] || 0}
@@ -626,10 +627,23 @@ export default function App() {
                     onResize={(width) =>
                       setPanels((old) => old.map((p) => p.id === panel.id ? { ...p, width } : p))}
                     onRefresh={() => refreshThread(panel.id)}
-                    onProfile={(profile) => {
+                    onProfile={(profile, permissionUpdate) => {
                       revisions.current[panel.id] = (revisions.current[panel.id] || 0) + 1;
                       setDetails((old) =>
-                        old[panel.id] ? { ...old, [panel.id]: { ...old[panel.id], profile } } : old
+                        old[panel.id]
+                          ? {
+                            ...old,
+                            [panel.id]: {
+                              ...old[panel.id],
+                              profile,
+                              ...(permissionUpdate === undefined ? {} : {
+                                permissionUpdate: permissionUpdate === "next-turn"
+                                  ? "next-turn" as const
+                                  : undefined,
+                              }),
+                            },
+                          }
+                          : old
                       );
                     }}
                     onArchive={() => {
@@ -681,6 +695,7 @@ export default function App() {
               models={bootstrap?.models || []}
               home={bootstrap?.home || ""}
               ready={!!ready}
+              approvalModesEnabled={bootstrap?.capabilities?.approvalModes === true}
               onCreated={(thread, prompt, profile) => {
                 setDetails((old) => ({
                   ...old,

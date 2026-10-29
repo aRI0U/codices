@@ -1,8 +1,11 @@
 export type Effort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 export type ChatState = "idle" | "working" | "waiting" | "done" | "failed" | "external";
+export type ApprovalMode = "ask" | "auto" | "full" | "read-only";
 export interface ChatProfile {
   model: string | null;
   effort: Effort | null;
+  /** Omitted on older profiles to preserve the thread's existing permission settings. */
+  approvalMode?: ApprovalMode;
 }
 export interface Model {
   id: string;
@@ -61,12 +64,14 @@ export interface ThreadDetail {
   profile: ChatProfile;
   mode: "managed" | "external";
   requests: PendingRequest[];
+  permissionUpdate?: "next-turn";
 }
 export interface Bootstrap {
   connection: { status: "connecting" | "ready" | "error"; error?: string; version?: string };
   models: Model[];
   account: { type: string; email?: string; planType?: string } | null;
   home: string;
+  capabilities?: { approvalModes?: boolean };
 }
 export interface FolderListing {
   path: string;

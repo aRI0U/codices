@@ -68,7 +68,7 @@ without a native picker, the built-in browser remains available.
 The production bundle is served by the installed `io.codices.local` launch agent on loopback port
 4310. Its health endpoint reports ready. After installing the service, the read-only runtime check
 again found four models and 259 saved chats, and Chrome opened saved transcripts in separate columns
-without browser errors. The full verification task passes **79 tests**. Development startup and the
+without browser errors. The full verification task passes **91 tests**. Development startup and the
 Vite API proxy were also checked against the actual local runtime.
 
 ## Compact interface update
@@ -150,3 +150,19 @@ for the save, reload preserves the level, and the first request uses the updated
 thinking, edits and reopens it, and archives it without running inference. This real-runtime check
 passed against the installed Codex version. Two tiny no-tools inference checks also completed and
 saved their responses with independent model and thinking profiles.
+
+## Approval modes
+
+Permission tests cover the four runtime presets, automatic review as the new-chat default,
+independent persistence, inherited legacy policies, immediate managed-chat changes, active-turn
+reviewer changes, unsupported live methods, and rejected settings. Selecting a mode never sends a
+synthetic approval response.
+
+Browser checks cover the picker, per-chat isolation, model and thinking changes retaining the mode,
+saved selections after reload, and active-turn notices. Pending changes survive reload without
+dismissing an unresolved approval card. New controls wait for backend capability confirmation.
+
+`deno task test:runtime --permissions` creates one disposable empty chat and verifies the default
+and all four presets against actual `thread/settings/updated` notifications, including the reviewer
+and sandbox. It runs no model or tool actions and archives its chat. This check passed, as did a
+tiny read-only probe changing the reviewer during an active turn.

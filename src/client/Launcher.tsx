@@ -1,14 +1,5 @@
 import { useState } from "react";
-import {
-  ArrowRight,
-  ChevronDown,
-  ChevronRight,
-  Folder,
-  FolderOpen,
-  LoaderCircle,
-  Plus,
-  ShieldCheck,
-} from "lucide-react";
+import { ArrowRight, ChevronRight, Folder, FolderOpen, LoaderCircle, Plus } from "lucide-react";
 import type { ChatProfile, Model, Thread } from "../shared/types.ts";
 import { post, readStorage, writeStorage } from "./api.ts";
 import { folderName } from "./events.ts";
@@ -17,19 +8,23 @@ import ModelFields from "./ModelFields.tsx";
 import FolderBrowser from "./FolderBrowser.tsx";
 
 export default function Launcher(
-  { models, home, ready, initialFolder, onCreated }: {
+  { models, home, ready, initialFolder, onCreated, approvalModesEnabled = false }: {
     models: Model[];
     home: string;
     ready: boolean;
     initialFolder?: string;
+    approvalModesEnabled?: boolean;
     onCreated: (thread: Thread, prompt: string, profile: ChatProfile) => void;
   },
 ) {
   const [cwd, setCwd] = useState(() => initialFolder ?? readStorage("lastFolder", ""));
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [profile, setProfile] = useState<ChatProfile>({ model: null, effort: null });
-  const [sandbox, setSandbox] = useState("workspace-write");
+  const [profile, setProfile] = useState<ChatProfile>({
+    model: null,
+    effort: null,
+    approvalMode: "auto",
+  });
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const [browser, setBrowser] = useState(false);
@@ -47,8 +42,6 @@ export default function Launcher(
         cwd,
         title: name.trim() || undefined,
         ...profile,
-        sandbox,
-        approvalPolicy: "on-request",
       });
       const nextRecents = [cwd, ...recents.filter((p) => p !== cwd)].slice(0, 8);
       writeStorage("lastFolder", cwd);
@@ -147,19 +140,13 @@ export default function Launcher(
         />
         <div className="launcher-profile">
           <label className="field-label">This chat’s settings</label>
-          <ModelFields models={models} profile={profile} onChange={setProfile} id="new-chat" />
-          <label className="sandbox-select">
-            <ShieldCheck size={13} />
-            <select
-              aria-label="Sandbox for new chat"
-              value={sandbox}
-              onChange={(e) => setSandbox(e.target.value)}
-            >
-              <option value="workspace-write">Can edit this workspace</option>
-              <option value="read-only">Read only</option>
-            </select>
-            <ChevronDown size={11} />
-          </label>
+          <ModelFields
+            models={models}
+            profile={profile}
+            onChange={setProfile}
+            id="new-chat"
+            approvalModesEnabled={approvalModesEnabled}
+          />
         </div>
         {error && <div className="sidebar-error" role="alert">{error}</div>}
         <button
