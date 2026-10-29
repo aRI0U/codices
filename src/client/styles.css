@@ -373,6 +373,26 @@ kbd {
 .list-placeholder {
   font-size: 11px;
 }
+.sidebar-layout-actions {
+  padding: 3px 6px;
+  border-top: 1px solid var(--line);
+}
+.equal-widths-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 23px;
+  padding: 3px 5px;
+  border-radius: 3px;
+  color: var(--muted);
+  font-size: 10px;
+  text-align: left;
+}
+.equal-widths-button:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover);
+}
 .sidebar-footer {
   min-height: 30px;
   display: flex;

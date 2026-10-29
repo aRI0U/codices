@@ -2,6 +2,7 @@ import { type DragEvent, useCallback, useEffect, useRef, useState } from "react"
 import {
   Bell,
   Code2,
+  Columns3,
   Command,
   FolderOpen,
   LoaderCircle,
@@ -69,6 +70,7 @@ export default function App() {
   const detailsRef = useRef(details);
   detailsRef.current = details;
   const panelsRef = useRef(panels);
+  const panelsAreaRef = useRef<HTMLDivElement>(null);
   const cwdOf = (panel: Panel) =>
     details[panel.id]?.thread.cwd ?? threads.find((thread) => thread.id === panel.id)?.cwd ?? "";
   const panelGroups = groupByCwd(panels, cwdOf);
@@ -387,6 +389,18 @@ export default function App() {
     }
   };
   const ready = bootstrap?.connection.status === "ready";
+  const equalizeWidths = () => {
+    const area = panelsAreaRef.current;
+    if (!area || panels.length < 2 || area.clientWidth <= 0) return;
+    const style = getComputedStyle(area);
+    const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    const gaps = Math.max(0, panelGroups.length - 1) * (parseFloat(style.columnGap) || 0);
+    const width = Math.max(
+      340,
+      Math.min(900, Math.floor((area.clientWidth - padding - gaps) / panels.length)),
+    );
+    setPanels((current) => current.map((panel) => ({ ...panel, width })));
+  };
   return (
     <div className="app-shell">
       {sidebar && (
@@ -431,6 +445,19 @@ export default function App() {
             onNew={startNew}
             onVSCode={openVSCode}
           />
+          <div className="sidebar-layout-actions">
+            <button
+              type="button"
+              className="equal-widths-button"
+              data-testid="equal-column-widths"
+              aria-label="Equal column widths"
+              title="Resize open chats to equal widths"
+              disabled={panels.length < 2}
+              onClick={equalizeWidths}
+            >
+              <Columns3 size={13} /> Equal widths
+            </button>
+          </div>
           <div className="sidebar-footer">
             <span
               className="local-status"
@@ -519,7 +546,7 @@ export default function App() {
             <LoaderCircle size={13} className="spin" /> Reconnecting to local service…
           </div>
         )}
-        <div className="panels-area">
+        <div className="panels-area" ref={panelsAreaRef}>
           {panelGroups.map((group) => (
             <section
               key={group.cwd || "loading"}

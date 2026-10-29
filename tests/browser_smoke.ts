@@ -1725,6 +1725,91 @@ try {
   );
   console.log("✓ Dragged chats and folder groups keep their order, focus, widths, and drafts");
 
+  await browser.send("Emulation.setDeviceMetricsOverride", {
+    width: 4000,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await browser.waitFor(
+    `document.querySelector('.panels-area').clientWidth > 3000`,
+    "The equal-width check needs enough room to share space above the column minimum",
+  );
+  const layoutBeforeEqual = await browser.evaluate<{
+    order: string[];
+    focused: string;
+    drafts: Record<string, string>;
+    widths: number[];
+  }>(`({
+    order: ${paneOrder},
+    focused: document.querySelector('.chat-pane.focused')?.id,
+    drafts: Object.fromEntries([...document.querySelectorAll('.chat-pane textarea')].map(input => [input.id, input.value])),
+    widths: [...document.querySelectorAll('.chat-pane')].map(pane => pane.getBoundingClientRect().width),
+  })`);
+  assert.ok(new Set(layoutBeforeEqual.widths).size > 1, "The button should resize unequal columns");
+  const expectedEqualWidth = await browser.evaluate<number>(`(() => {
+    const area = document.querySelector('.panels-area');
+    const style = getComputedStyle(area);
+    const groups = area.querySelectorAll('.workspace-group').length;
+    const count = area.querySelectorAll('.chat-pane').length;
+    const available = area.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - (parseFloat(style.columnGap) || 0) * Math.max(0, groups - 1);
+    return Math.max(340, Math.min(900, available / count));
+  })()`);
+  await browser.click(testId("equal-column-widths"));
+  await browser.waitFor(
+    `(() => { const widths = [...document.querySelectorAll('.chat-pane')].map(pane => pane.getBoundingClientRect().width); return widths.length === ${reordered.length} && widths.every(width => Math.abs(width - ${expectedEqualWidth}) <= 1); })()`,
+    "Equal widths should share the available workspace between all open columns",
+  );
+  const equalWidths = await browser.evaluate<number[]>(
+    `[...document.querySelectorAll('.chat-pane')].map(pane => pane.getBoundingClientRect().width)`,
+  );
+  assert.equal(new Set(equalWidths).size, 1, "All open columns should have exactly the same width");
+  assert.deepEqual(await browser.evaluate(paneOrder), layoutBeforeEqual.order);
+  assert.equal(
+    await browser.evaluate(`document.querySelector('.chat-pane.focused')?.id`),
+    layoutBeforeEqual.focused,
+    "Equalizing columns must preserve the focused chat",
+  );
+  assert.deepEqual(
+    await browser.evaluate(
+      `Object.fromEntries([...document.querySelectorAll('.chat-pane textarea')].map(input => [input.id, input.value]))`,
+    ),
+    layoutBeforeEqual.drafts,
+    "Equalizing columns must preserve every unsent draft",
+  );
+  await browser.navigate(`http://127.0.0.1:${server.addr.port}`);
+  await browser.waitFor(
+    `${
+      orderIs(reordered)
+    } && [...document.querySelectorAll('.chat-pane')].every(pane => !pane.querySelector('.pane-loading'))`,
+    "The equalized layout should reload all existing chats in their saved order",
+  );
+  assert.deepEqual(
+    await browser.evaluate(
+      `[...document.querySelectorAll('.chat-pane')].map(pane => pane.getBoundingClientRect().width)`,
+    ),
+    equalWidths,
+    "Equal column widths must survive a reload",
+  );
+  await browser.send("Emulation.setDeviceMetricsOverride", {
+    width: 1600,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await browser.waitFor(
+    `document.querySelector('.panels-area').clientWidth < 1600`,
+    "The browser should return to its normal workspace width",
+  );
+  await browser.click(testId("equal-column-widths"));
+  await browser.waitFor(
+    `[...document.querySelectorAll('.chat-pane')].every(pane => pane.getBoundingClientRect().width === 340)`,
+    "Equalizing many chats should preserve the readable minimum column width",
+  );
+  console.log(
+    "✓ Equal widths shares workspace space, preserves chats and drafts, and survives reload",
+  );
+
   bootstrap.capabilities = undefined;
   await browser.navigate(`http://127.0.0.1:${server.addr.port}`);
   await browser.waitFor(

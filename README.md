@@ -45,6 +45,7 @@ the production service before starting development on the same API port.
 - Drag chat titles to reorder chats within a folder; drag folder names to move whole groups.
 - Find attention states, unread activity, and jump to the latest output without losing your place.
 - Restore open panels, widths, and unsent drafts after a browser reload.
+- Use **Equal widths** near the bottom of the sidebar to size open chat columns evenly.
 
 Existing chats open as saved history, without acquiring a writer lock. Codices refreshes visible
 saved conversations. When you send a message, it resumes that conversation in its own runtime. A
