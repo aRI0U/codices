@@ -61,13 +61,13 @@ Uninstalling preserves all Codex chat history and Codices preferences.
 
 ## Configuration
 
-| Variable           | Default                         | Purpose                                                         |
-| ------------------ | ------------------------------- | --------------------------------------------------------------- |
-| `CODEX_BIN`        | Discovered installed executable | Select the local Codex executable.                              |
-| `CODEX_HOME`       | Codex default (`~/.codex`)      | Select an existing Codex profile/history directory.             |
-| `CODICES_PORT`     | `4310`                          | Local HTTP port.                                                |
-| `CODICES_HOST`     | `127.0.0.1`                     | Loopback listening address. The installer always uses loopback. |
-| `CODICES_DATA_DIR` | `.data` in the checkout         | Codices settings only; separate from Codex history.             |
+| Variable           | Default                         | Purpose                                                                  |
+| ------------------ | ------------------------------- | ------------------------------------------------------------------------ |
+| `CODEX_BIN`        | Discovered installed executable | Select the local Codex executable.                                       |
+| `CODEX_HOME`       | Codex default (`~/.codex`)      | Select an existing Codex profile/history directory.                      |
+| `CODICES_PORT`     | `4310`                          | Local HTTP port.                                                         |
+| `CODICES_HOST`     | `127.0.0.1`                     | Loopback listening address. The installer always uses loopback.          |
+| `CODICES_DATA_DIR` | `.data` in the checkout         | Codices settings and recorded credit usage; separate from Codex history. |
 
 Set variables before installing the service; only the listed application variables and executable
 search path are recorded. No OAuth tokens or model API keys are written into the service definition.

@@ -2051,3 +2051,286 @@ select option {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+
+/* The account dashboard opens only from the compact sidebar action. */
+.billing-history-dialog {
+  width: min(860px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 16px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 15px 55px var(--shadow);
+  font-size: 12px;
+}
+.billing-history-dialog::backdrop {
+  background: #0009;
+}
+.billing-history-heading, .billing-history-heading > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.billing-history-heading {
+  justify-content: space-between;
+}
+.billing-history-heading h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 550;
+}
+.billing-history-intro {
+  margin: 5px 0 14px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.billing-history-error, .billing-history-warning {
+  padding: 8px;
+  margin: 10px 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--warning);
+  overflow-wrap: anywhere;
+}
+.billing-history-empty {
+  padding: 35px 0;
+  text-align: center;
+  color: var(--muted);
+}
+.billing-account {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--soft);
+}
+.billing-account > div {
+  min-width: 0;
+}
+.billing-account span, .billing-account small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+.billing-account strong {
+  display: block;
+  margin: 3px 0;
+  font-size: 14px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.billing-summaries {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 16px;
+}
+.billing-summary {
+  min-width: 0;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.billing-summary > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.billing-summary > strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 21px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.billing-summary small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+}
+.billing-summary > div {
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.billing-summary > div > span {
+  color: var(--muted);
+  font-size: 10px;
+}
+.billing-history-controls, .billing-history-controls > div, .billing-history-controls label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.billing-history-controls {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.billing-history-controls label {
+  color: var(--muted);
+  font-size: 11px;
+}
+.billing-history-controls select {
+  max-width: 100%;
+  padding: 4px 7px;
+  font-size: 11px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+.billing-chart {
+  display: flex;
+  align-items: end;
+  gap: 3px;
+  height: 122px;
+  padding-top: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.billing-chart-column {
+  display: flex;
+  align-items: end;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border-radius: 3px 3px 0 0;
+  background: transparent;
+}
+.billing-chart-column > span {
+  display: block;
+  width: 100%;
+  height: max(2px, var(--bar-height));
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+  opacity: 0.6;
+}
+.billing-chart-column.unreported > span {
+  background: var(--faint);
+  opacity: 0.3;
+}
+.billing-chart-column:hover > span,
+.billing-chart-column.selected > span,
+.billing-chart-column:focus-visible > span {
+  opacity: 1;
+}
+.billing-chart-column:hover, .billing-chart-column.selected {
+  background: var(--hover);
+}
+.billing-chart-caption {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
+  padding: 6px 0;
+  font-size: 10px;
+  color: var(--muted);
+}
+.billing-chart-caption > span:nth-child(2) {
+  text-align: center;
+}
+.billing-chart-caption > span:first-child, .billing-chart-caption > span:last-child {
+  flex-shrink: 0;
+}
+.billing-history-table-wrap {
+  max-height: 235px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.billing-history-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.billing-history-table th, .billing-history-table td {
+  padding: 7px 10px;
+  text-align: right;
+  font-weight: 400;
+  border-bottom: 1px solid var(--line);
+}
+.billing-history-table th:first-child {
+  text-align: left;
+}
+.billing-history-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+.billing-history-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.billing-history-table tr.selected > * {
+  background: var(--hover);
+}
+.billing-history-table small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 9px;
+}
+.billing-history-note {
+  margin: 10px 0 7px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.55;
+}
+.billing-history-footnote {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 5px 12px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  font-size: 9px;
+  color: var(--faint);
+}
+@media (max-width: 560px) {
+  .billing-history-dialog {
+    padding: 12px;
+  }
+  .billing-account {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .billing-account > div:last-child {
+    grid-column: 1 / -1;
+  }
+  .billing-account > div:last-child strong {
+    display: inline;
+    margin-right: 6px;
+  }
+  .billing-account > div:last-child small {
+    display: inline;
+  }
+  .billing-summaries {
+    gap: 4px;
+  }
+  .billing-summary {
+    padding: 8px 6px;
+  }
+  .billing-summary > strong {
+    font-size: 15px;
+  }
+  .billing-summary > div > span {
+    display: block;
+  }
+  .billing-chart {
+    gap: 2px;
+    height: 100px;
+  }
+  .billing-history-table th, .billing-history-table td {
+    padding: 7px 6px;
+  }
+}

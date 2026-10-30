@@ -40,6 +40,7 @@ the production service before starting development on the same API port.
 - See plots and image attachments inline; click an image to enlarge it inside Codices.
 - See token totals and Codex-reported billing estimates below each chat; click for a breakdown,
   account limits, and available credit information.
+- Open **Billing** in the sidebar for account token history, daily/weekly charts, and credit usage.
 - Answer approvals and questions inline, or stop a running turn.
 - Send guidance while Codex works to steer its active turn without interrupting it.
 - Drag chat titles to reorder chats within a folder; drag folder names to move whole groups.
@@ -58,8 +59,20 @@ apply. A listed model is a catalog entry; a completed turn confirms inference ac
 
 Token counts update from Codex events while a chat runs, with no extra model requests. Saved-chat
 snapshots refresh every 30 seconds. Billing and account reads are cached and shared for a minute;
-background refresh pauses when the browser tab is hidden. Cost estimates come directly from Codex
-when available and are labeled as estimates. Missing figures appear as unreported, not zero.
+browser refresh pauses when the browser tab is hidden. Cost estimates come directly from Codex when
+available and are labeled as estimates. Missing figures appear as unreported, not zero.
+
+The sidebar billing panel shows today, this week, and this month, with daily or weekly breakdowns
+over 7, 30, or 90 days. Token history comes from the account, including activity outside Codices;
+dates retain the service's calendar labels. The panel also shows the current billing period's
+reported spend counter and credit information.
+
+For Business credit billing, Codices records changes to that counter once a minute while its server
+runs, saving the resulting history locally across restarts. **Tracked credits** start with the first
+baseline and reflect the UTC date a change was observed; accounting can arrive late. Initial totals,
+offline gaps, resets, and intervals crossing midnight are never assigned to an invented spending
+date. Historical daily dollar charges are not exposed by the local runtime, so the panel does not
+convert tokens or credits into guessed prices. These background reads use no model tokens.
 
 ## Keyboard
 

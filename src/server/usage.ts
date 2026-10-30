@@ -163,15 +163,18 @@ function spendLimit(value: unknown): SpendControlLimitSnapshot | null {
 export function normalizeBilling(value: unknown, account: Bootstrap["account"]): BillingSummary {
   const result = record(value);
   const limits = record(result?.rateLimits);
+  const planType = text(limits?.planType) ?? account?.planType ?? null;
   return {
     authType: account?.type ?? null,
-    planType: text(limits?.planType) ?? account?.planType ?? null,
+    planType,
     available: limits !== null,
     primary: rateWindow(limits?.primary),
     secondary: rateWindow(limits?.secondary),
     credits: credits(limits?.credits),
     individualLimit: spendLimit(limits?.individualLimit),
     ordinaryUsageAllowed: bool(result?.ordinaryUsageAllowed),
+    accountId: text(result?.accountId) ?? account?.workspaceRouting?.chatgptAccountId ?? null,
+    spendUnit: planType === "business" ? "credits" : planType === "ent26" ? "usd" : null,
   };
 }
 

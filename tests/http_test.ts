@@ -24,6 +24,51 @@ async function harness() {
   return { root, bridge, handle, close: () => Deno.remove(root, { recursive: true }) };
 }
 
+Deno.test("HTTP billing history uses the read-only account-history handler", async () => {
+  const { bridge, handle, close } = await harness();
+  try {
+    let reads = 0;
+    const history = {
+      fetchedAt: "2026-10-30T12:00:00.000Z",
+      timeZone: "UTC" as const,
+      account: {
+        authType: "chatgpt",
+        planType: "business",
+        available: true,
+        primary: null,
+        secondary: null,
+        credits: null,
+        individualLimit: null,
+        ordinaryUsageAllowed: null,
+      },
+      tokenHistoryAvailable: true,
+      lifetimeTokens: 100,
+      days: [],
+      tracking: { startedAt: null, lastObservedAt: null, available: false, gaps: 0 },
+    };
+    bridge.billingHistory = () => {
+      reads++;
+      return Promise.resolve(history);
+    };
+    const response = await handle(new Request("http://127.0.0.1:4310/api/billing/history"));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), history);
+    assert.equal(reads, 1);
+    const mutation = await handle(
+      new Request("http://127.0.0.1:4310/api/billing/history", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+    );
+    assert.equal(mutation.status, 404);
+    await mutation.body?.cancel();
+    assert.equal(reads, 1);
+  } finally {
+    await close();
+  }
+});
+
 Deno.test("HTTP handler serves the production bundle with security headers and rejects traversal", async () => {
   const { root, handle, close } = await harness();
   try {

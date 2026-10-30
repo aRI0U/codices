@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { extname, join, resolve } from "node:path";
 import { Browser } from "../scripts/browser.ts";
 import type {
+  BillingHistory,
+  BillingHistoryDay,
   BillingSummary,
   Bootstrap,
   ChatProfile,
@@ -118,7 +120,7 @@ const profiles: Record<string, ChatProfile> = {
 };
 const pendingPermissions = new Set<string>();
 const bootstrap: Bootstrap = {
-  capabilities: { approvalModes: true },
+  capabilities: { approvalModes: true, billingHistory: true },
   connection: { status: "ready", version: "test-runtime" },
   home: "/tmp/projects",
   account: { type: "chatgpt", email: "test@example.invalid", planType: "test" },
@@ -185,6 +187,44 @@ const billingSummary: BillingSummary = {
   individualLimit: null,
   ordinaryUsageAllowed: true,
 };
+const billingToday = new Date().toISOString().slice(0, 10);
+const billingDate = (offset: number) => {
+  const date = new Date(`${billingToday}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+};
+const billingDays: BillingHistoryDay[] = Array.from({ length: 35 }, (_, index) => ({
+  date: billingDate(-index),
+  tokens: (index + 1) * 1000,
+  trackedCreditsMicros: index === 0 ? "250000" : index === 1 ? "0" : null,
+}));
+const billingHistory: BillingHistory = {
+  fetchedAt: new Date().toISOString(),
+  timeZone: "UTC",
+  account: {
+    ...billingSummary,
+    spendUnit: "credits",
+    individualLimit: {
+      limit: "1000",
+      used: "128.75",
+      remainingPercent: 87.125,
+      resetsAt: now + 7 * 86400,
+    },
+  },
+  tokenHistoryAvailable: true,
+  lifetimeTokens: 1234567,
+  days: billingDays,
+  tracking: {
+    available: true,
+    startedAt: `${billingDate(-1)}T12:00:00Z`,
+    lastObservedAt: new Date().toISOString(),
+    gaps: 1,
+  },
+};
+let billingHistoryRequests = 0;
+let billingHistoryFailure = false;
+let billingHistoryGate: Promise<void> | undefined;
+let releaseBillingHistory: (() => void) | undefined;
 const requests = new Map<string, PendingRequest>();
 const received: { path: string; body: Record<string, unknown> }[] = [];
 let createdCount = 0;
@@ -251,6 +291,13 @@ const server = Deno.serve(
     }
     if (path === "/api/bootstrap") return json(bootstrap);
     if (path === "/api/billing") return json(billingSummary);
+    if (path === "/api/billing/history") {
+      billingHistoryRequests++;
+      await billingHistoryGate;
+      return billingHistoryFailure
+        ? json({ error: "History temporarily unavailable" }, 503)
+        : json(billingHistory);
+    }
     const imageRequest = path.match(/^\/api\/threads\/([^/]+)\/images$/);
     if (request.method === "GET" && imageRequest) {
       const threadId = imageRequest[1];
@@ -841,6 +888,311 @@ try {
   console.log(
     "✓ Bottom usage shows token breakdowns, honest billing estimates, and live cumulative updates",
   );
+
+  assert.equal(billingHistoryRequests, 0, "Account history should load only when requested");
+  const draftBeforeBilling = await browser.evaluate<string>(
+    `document.querySelector('[data-testid="composer-alpha"]').value`,
+  );
+  await browser.fill(testId("composer-alpha"), "Keep this draft while checking billing.");
+  const layoutBeforeBilling = await browser.evaluate(
+    `[...document.querySelectorAll('.chat-pane')].map(pane => ({id: pane.id, width: pane.getBoundingClientRect().width}))`,
+  );
+  const mutationsBeforeBilling = received.length;
+  await browser.evaluate(`document.querySelector('[data-testid="open-billing"]').focus()`);
+  await browser.click(testId("open-billing"));
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-history"][open]') && document.querySelectorAll('[data-testid="billing-history-row"]').length === 30`,
+    "The sidebar should open a modal with thirty days of billing history",
+  );
+  assert.equal(billingHistoryRequests, 1);
+  const weekDays = ((new Date(`${billingToday}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
+  const monthDays = Number(billingToday.slice(-2));
+  for (
+    const [summary, expected] of [
+      ["today", 1000],
+      ["this-week", weekDays * (weekDays + 1) / 2 * 1000],
+      ["this-month", monthDays * (monthDays + 1) / 2 * 1000],
+    ] as const
+  ) {
+    assert.equal(
+      await browser.evaluate(
+        `document.querySelector('[data-testid="billing-summary-${summary}"] strong').innerText`,
+      ),
+      expected.toLocaleString("en"),
+      `The ${summary} summary should aggregate the account's dated buckets`,
+    );
+  }
+  const historyText = await browser.evaluate<string>(
+    `document.querySelector('[data-testid="billing-history"]').innerText`,
+  );
+  for (const label of ["128.75 credits used", "87.1%", "1,234,567", "UTC", "Monday"]) {
+    assert.ok(historyText.includes(label), `Billing history should explain ${label}`);
+  }
+  assert.ok(
+    historyText.includes("aren’t converted to dollars"),
+    "Credit observations must not be presented as guessed dollar charges",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector('[data-testid="billing-history-row"][data-date="${
+        billingDate(-1)
+      }"] td:last-child').innerText`,
+    ),
+    "0",
+    "A reported zero credit change is different from an unreported amount",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector('[data-testid="billing-history-row"][data-date="${
+        billingDate(-2)
+      }"] td:last-child').innerText`,
+    ),
+    "Not reported",
+    "Days before credit tracking must remain unknown",
+  );
+  await browser.select(testId("billing-history-period"), "7");
+  await browser.waitFor(
+    `document.querySelectorAll('[data-testid="billing-history-row"]').length === 7`,
+    "The seven-day range should show exactly seven dated buckets",
+  );
+  assert.deepEqual(
+    await browser.evaluate(
+      `[...document.querySelectorAll('[data-testid="billing-history-row"]')].map(row => row.dataset.date)`,
+    ),
+    Array.from({ length: 7 }, (_, index) => billingDate(-index)),
+    "The daily table should be newest first without adding an extra boundary day",
+  );
+  await browser.select(testId("billing-history-group"), "weekly");
+  await browser.waitFor(
+    `document.querySelector('.billing-history-table thead').innerText.includes('Week') && document.querySelectorAll('[data-testid="billing-history-row"]').length === ${
+      weekDays === 7 ? 1 : 2
+    }`,
+    "Weekly grouping should respect calendar Mondays within the selected range",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector('[data-testid="billing-history-row"] td').innerText`,
+    ),
+    (weekDays * (weekDays + 1) / 2 * 1000).toLocaleString("en"),
+    "The current weekly row should match the current-week summary",
+  );
+  await browser.select(testId("billing-history-metric"), "credits");
+  await browser.waitFor(
+    `document.querySelector('[aria-label="Weekly tracked credit usage chart"]')`,
+    "The chart should switch to the selected credit metric",
+  );
+  await browser.click(".billing-chart-column:last-child");
+  await browser.waitFor(
+    `document.querySelector('.billing-chart-caption').innerText.includes('0.25 tracked credits')`,
+    "Selecting a chart bar should expose its exact tracked credit amount",
+  );
+  await browser.select(testId("billing-history-group"), "daily");
+  await browser.select(testId("billing-history-period"), "90");
+  await browser.waitFor(
+    `document.querySelectorAll('[data-testid="billing-history-row"]').length === 90`,
+    "The ninety-day range should retain days without reported history",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector('[data-testid="billing-history-row"]:last-child td').innerText`,
+    ),
+    "Not reported",
+    "Missing token history must not be fabricated as zero usage",
+  );
+  assert.equal(
+    billingHistoryRequests,
+    1,
+    "Grouping and chart filters should use the same snapshot",
+  );
+  await browser.select(testId("billing-history-period"), "30");
+  await browser.select(testId("billing-history-metric"), "tokens");
+  await browser.screenshot("/tmp/codices-billing-history-smoke.png");
+  billingHistoryFailure = true;
+  await browser.click('[aria-label="Refresh billing history"]');
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-history"] [role="alert"]')?.innerText.includes('History temporarily unavailable')`,
+    "A failed history refresh should provide a visible retry action",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector('[data-testid="billing-summary-today"] strong').innerText`,
+    ),
+    "1,000",
+    "A failed refresh should preserve the last successful billing snapshot",
+  );
+  billingHistoryFailure = false;
+  await browser.click('[data-testid="billing-history"] [role="alert"] button');
+  await browser.waitFor(
+    `!document.querySelector('[data-testid="billing-history"] [role="alert"]') && !document.querySelector('[aria-label="Refresh billing history"]').disabled`,
+    "Retry should replace the error with a successful history response",
+  );
+  assert.equal(billingHistoryRequests, 3, "Refresh and retry should each request fresh history");
+  await browser.evaluate(
+    `document.querySelector('[aria-label="Refresh billing history"]').focus()`,
+  );
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Tab",
+    code: "Tab",
+    windowsVirtualKeyCode: 9,
+    modifiers: 8,
+  });
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Tab",
+    code: "Tab",
+    windowsVirtualKeyCode: 9,
+    modifiers: 8,
+  });
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector('[data-testid="billing-history"]').contains(document.activeElement)`,
+    ),
+    true,
+    "The native modal should keep keyboard navigation inside billing history",
+  );
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Escape",
+    code: "Escape",
+    windowsVirtualKeyCode: 27,
+  });
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Escape",
+    code: "Escape",
+    windowsVirtualKeyCode: 27,
+  });
+  await browser.waitFor(
+    `!document.querySelector('[data-testid="billing-history"]') && document.activeElement?.dataset.testid === 'open-billing'`,
+    "Escape should close billing history and return focus to its sidebar button",
+  );
+  assert.equal(
+    await browser.evaluate(`document.querySelector('[data-testid="composer-alpha"]').value`),
+    "Keep this draft while checking billing.",
+  );
+  assert.deepEqual(
+    await browser.evaluate(
+      `[...document.querySelectorAll('.chat-pane')].map(pane => ({id: pane.id, width: pane.getBoundingClientRect().width}))`,
+    ),
+    layoutBeforeBilling,
+    "Opening billing must preserve chat pane order and widths",
+  );
+  assert.equal(received.length, mutationsBeforeBilling, "Reading billing must not mutate chats");
+  await browser.fill(testId("composer-alpha"), draftBeforeBilling);
+  await browser.click('[aria-label="Toggle color theme"]');
+  await browser.send("Emulation.setDeviceMetricsOverride", {
+    width: 400,
+    height: 780,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await browser.evaluate(`document.querySelector('[data-testid="open-billing"]').focus()`);
+  await browser.click(testId("open-billing"));
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-history"][open]') && document.documentElement.dataset.theme === 'light'`,
+    "Billing history should reopen in light mode at a narrow viewport",
+  );
+  assert.equal(
+    billingHistoryRequests,
+    3,
+    "Quickly reopening billing should reuse its cached snapshot",
+  );
+  assert.equal(
+    await browser.evaluate(`(() => {
+      const modal = document.querySelector('[data-testid="billing-history"]');
+      return modal.getBoundingClientRect().right <= innerWidth && modal.getBoundingClientRect().left >= 0 && modal.scrollWidth <= modal.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth;
+    })()`),
+    true,
+    "The billing panel should fit a 400px viewport without horizontal overflow",
+  );
+  await browser.send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: 2,
+    y: 2,
+    button: "left",
+    clickCount: 1,
+  });
+  await browser.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: 2,
+    y: 2,
+    button: "left",
+    clickCount: 1,
+  });
+  await browser.waitFor(
+    `!document.querySelector('[data-testid="billing-history"]')`,
+    "Clicking the backdrop should close billing history",
+  );
+  await browser.send("Emulation.setDeviceMetricsOverride", {
+    width: 1600,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await browser.click('[aria-label="Toggle color theme"]');
+  console.log(
+    "✓ Sidebar billing history aggregates calendar usage, handles gaps and errors, and preserves chats",
+  );
+
+  await browser.click(testId("open-billing"));
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-summary-today"] strong')?.innerText === '1,000'`,
+    "Reopening billing should initially recover the current account snapshot",
+  );
+  const requestsBeforeAccountChange = billingHistoryRequests;
+  const billingAccountLimit = billingHistory.account.individualLimit!;
+  billingHistory.days[0].tokens = 9000;
+  billingAccountLimit.used = "256.5";
+  notification("account/updated", { authMode: "chatgpt", planType: "business" });
+  await browser.waitFor(
+    `!document.querySelector('[data-testid="billing-history"]')`,
+    "An account change should immediately close visible billing from the prior account",
+  );
+  billingHistoryGate = new Promise((resolve) => {
+    releaseBillingHistory = resolve;
+  });
+  await browser.click(testId("open-billing"));
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-history"][open]') && document.querySelector('[data-testid="billing-history"] [role="status"]')?.innerText.includes('Loading')`,
+    "Reopening after an account change should wait for a new snapshot",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector('[data-testid="billing-summary-today"]')`,
+    ),
+    null,
+    "A previous account's cached summary must never flash while the new account loads",
+  );
+  releaseBillingHistory!();
+  billingHistoryGate = undefined;
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-summary-today"] strong')?.innerText === '9,000' && document.querySelector('[data-testid="billing-account-spending"]').innerText.includes('256.5 credits used')`,
+    "The reopened panel should display the newly fetched account usage",
+  );
+  assert.equal(billingHistoryRequests, requestsBeforeAccountChange + 1);
+  await browser.click('[aria-label="Close billing history"]');
+  billingHistory.days[0].tokens = 1000;
+  billingAccountLimit.used = "128.75";
+  await browser.evaluate(
+    `void (window.__codicesBillingAccountChanged = new Promise(resolve => globalThis.addEventListener('codices:account-changed', () => resolve(), {once: true})))`,
+  );
+  notification("account/updated", { authMode: "chatgpt", planType: "business" });
+  await browser.evaluate("window.__codicesBillingAccountChanged");
+  await browser.evaluate("delete window.__codicesBillingAccountChanged");
+  await browser.click(testId("open-billing"));
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-summary-today"] strong')?.innerText === '1,000' && document.querySelector('[data-testid="billing-account-spending"]').innerText.includes('128.75 credits used')`,
+    "Changing accounts while billing is closed should also discard its cached snapshot",
+  );
+  assert.equal(billingHistoryRequests, requestsBeforeAccountChange + 2);
+  await browser.click('[aria-label="Close billing history"]');
+  assert.equal(
+    received.length,
+    mutationsBeforeBilling,
+    "Account billing refreshes must not run chats",
+  );
+  console.log("✓ Account changes close billing and discard visible and closed cached snapshots");
 
   const density = await browser.evaluate<{
     sidebar: number;
@@ -1821,7 +2173,7 @@ try {
     0,
     "Approval controls must wait for backend capability confirmation",
   );
-  bootstrap.capabilities = { approvalModes: true };
+  bootstrap.capabilities = { approvalModes: true, billingHistory: true };
   await browser.navigate(`http://127.0.0.1:${server.addr.port}`);
   await browser.waitFor(
     `document.querySelector('[data-testid="approval-select-beta"]')`,
@@ -1838,6 +2190,7 @@ try {
   assert.deepEqual(browser.errors, [], "Browser should have no uncaught runtime errors");
   console.log("Browser smoke checks passed. Screenshot: /tmp/codices-browser-smoke.png");
 } finally {
+  releaseBillingHistory?.();
   releaseStreamedImage?.();
   releaseFreshDetails?.();
   releaseFreshProfile?.();

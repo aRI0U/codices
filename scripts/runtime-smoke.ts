@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import type {
   ApprovalMode,
+  BillingHistory,
   Bootstrap,
   ChatProfile,
   ServerEvent,
@@ -31,6 +32,34 @@ assert.equal(
   "Start Codices and wait for the Codex connection",
 );
 assert.ok(bootstrap.models.length, "Runtime must expose the model catalog");
+if (Deno.args.includes("--billing")) {
+  assert.equal(bootstrap.capabilities?.billingHistory, true, "Start a server with billing history");
+  const billing = await api<BillingHistory>("/billing/history");
+  assert.equal(billing.timeZone, "UTC");
+  assert.ok(Number.isFinite(Date.parse(billing.fetchedAt)));
+  assert.ok(Array.isArray(billing.days));
+  const dates = new Set<string>();
+  let previous = "";
+  for (const day of billing.days) {
+    assert.match(day.date, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(day.date > previous && !dates.has(day.date), "Daily history is sorted and unique");
+    dates.add(day.date);
+    previous = day.date;
+    assert.ok(day.tokens === null || (Number.isSafeInteger(day.tokens) && day.tokens >= 0));
+    assert.ok(day.trackedCreditsMicros === null || /^\d+$/.test(day.trackedCreditsMicros));
+  }
+  if (billing.account.accountId && bootstrap.account?.workspaceRouting?.chatgptAccountId) {
+    assert.equal(billing.account.accountId, bootstrap.account.workspaceRouting.chatgptAccountId);
+  }
+  assert.ok(!billing.tracking.available || billing.account.spendUnit === "credits");
+  console.log(
+    `Billing history readable; ${billing.days.length} dated buckets; token history ${
+      billing.tokenHistoryAvailable ? "available" : "not reported"
+    }; credit tracking ${
+      billing.tracking.available ? "available" : "not reported"
+    }; no model requests.`,
+  );
+}
 const ids = new Set<string>();
 let cursor: string | null = null;
 let example: ThreadSummary | undefined;

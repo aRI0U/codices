@@ -69,9 +69,17 @@ export interface ThreadDetail {
 export interface Bootstrap {
   connection: { status: "connecting" | "ready" | "error"; error?: string; version?: string };
   models: Model[];
-  account: { type: string; email?: string; planType?: string } | null;
+  account: {
+    type: string;
+    email?: string;
+    planType?: string;
+    workspaceRouting?: {
+      chatgptAccountId?: string;
+      backendOrigin?: string;
+    } | null;
+  } | null;
   home: string;
-  capabilities?: { approvalModes?: boolean };
+  capabilities?: { approvalModes?: boolean; billingHistory?: boolean };
 }
 export interface FolderListing {
   path: string;
@@ -146,4 +154,32 @@ export interface BillingSummary {
   credits: CreditsSnapshot | null;
   individualLimit: SpendControlLimitSnapshot | null;
   ordinaryUsageAllowed: boolean | null;
+  /** Workspace identity attached to the native usage snapshot, when reported. */
+  accountId?: string | null;
+  /** Only known native spend-counter units; never infer a credits-to-dollar conversion. */
+  spendUnit?: "credits" | "usd" | null;
+}
+
+/** Account token buckets retain the calendar dates supplied by the service. */
+export interface BillingHistoryDay {
+  date: string;
+  tokens: number | null;
+  /** Recorded changes to the account's spend counter, never a token-price conversion. */
+  trackedCreditsMicros: string | null;
+}
+export interface BillingHistory {
+  fetchedAt: string;
+  timeZone: "UTC";
+  account: BillingSummary;
+  tokenHistoryAvailable: boolean;
+  lifetimeTokens: number | null;
+  warnings?: string[];
+  days: BillingHistoryDay[];
+  tracking: {
+    startedAt: string | null;
+    lastObservedAt: string | null;
+    /** Gaps/resets/corrections whose spending cannot be assigned to a day. */
+    gaps: number;
+    available: boolean;
+  };
 }

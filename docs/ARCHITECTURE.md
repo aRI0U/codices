@@ -167,3 +167,33 @@ token counts and are distinct from an invoice. All telemetry calls are reads.
 Protocol and billing semantics follow the
 [official app-server documentation](https://learn.chatgpt.com/docs/app-server) and
 [ChatGPT Work usage and cost](https://learn.chatgpt.com/docs/enterprise/chatgpt-work-usage-and-cost).
+
+### Account history
+
+The sidebar dashboard reads `GET /api/billing/history`. It combines native `account/usage/read {}`
+daily token buckets with account limits and a small persistent credit ledger. Native dates are
+preserved, duplicate buckets replace earlier buckets, and missing counts remain unknown.
+Monday-based weekly totals use calendar arithmetic independent of daylight-saving changes. The
+dashboard fetches only while open, shares a one-minute cache, and supports 7/30/90-day views.
+
+The local runtime does not expose the native web billing page's historical daily credit/USD
+breakdown. Codices never spreads a whole-chat estimate across dates or applies API prices to a
+ChatGPT subscription. Business account usage counters are credits; the native `ent26` counter is
+USD. Other plans retain unknown units. Credit consumption is distinct from an invoiced charge.
+
+While the server runs, the existing cached `account/rateLimits/read` is sampled once a minute.
+Notifications also contribute actual counter samples. `billing-history.json` stores only SHA-256
+account/workspace fingerprints, baseline counters, and observed daily deltas, using private atomic
+writes. Stable workspace IDs from the rate snapshot and account routing must agree; without an ID,
+persisted attribution is disabled. The first observation is only a baseline. Subsequent increases
+are recorded only between adjacent samples within five minutes, the same billing period, and the
+same UTC day. Offline gaps, midnight boundaries, and period changes update the baseline without
+assigning unknown usage to a date. Decimal counters are rounded to micros with integer arithmetic
+before differences are taken. Per-period high-water marks prevent correction/recovery or stale
+period samples from counting the same credits twice.
+
+These figures are labeled **Tracked credits** and use observation dates; delayed upstream accounting
+can refer to earlier activity. The ledger retains up to 400 dates per account and 32 account
+fingerprints, validates bounded reads, and disables writes if corrupted instead of destroying the
+previous store. Account changes invalidate billing caches, and in-flight reads cannot populate the
+new account's history. All sampling is read-only and requires no inference.

@@ -13,17 +13,29 @@ import { api } from "./api.ts";
 let accountSnapshot: BillingSummary | null = null;
 let accountFetched = 0;
 let accountFlight: Promise<BillingSummary> | null = null;
+let accountRevision = 0;
+export function invalidateAccountBilling(): void {
+  accountRevision++;
+  accountSnapshot = null;
+  accountFetched = 0;
+  accountFlight = null;
+}
 function readAccountBilling(): Promise<BillingSummary> {
   if (accountSnapshot && Date.now() - accountFetched < 60000) {
     return Promise.resolve(accountSnapshot);
   }
-  return accountFlight ??= api<BillingSummary>("/billing").then((value) => {
+  if (accountFlight) return accountFlight;
+  const revision = accountRevision;
+  const pending = api<BillingSummary>("/billing").then((value) => {
+    if (revision !== accountRevision) throw new Error("The account changed. Reopen billing.");
     accountSnapshot = value;
     accountFetched = Date.now();
     return value;
   }).finally(() => {
-    accountFlight = null;
+    if (accountFlight === pending) accountFlight = null;
   });
+  accountFlight = pending;
+  return pending;
 }
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const number = (value: number | null | undefined) =>
@@ -97,12 +109,13 @@ export default function UsageStrip({ id, external }: { id: string; external: boo
   const load = useCallback((): Promise<void> => {
     if (request.current) return request.current;
     const revision = liveRevision.current;
+    const billingRevision = accountRevision;
     request.current = api<ThreadUsageResponse>(`/threads/${encodeURIComponent(id)}/usage`).then(
       (value) => {
         if (mounted.current) {
           setUsage((old) => ({
             tokenUsage: liveRevision.current === revision ? value.tokenUsage : old.tokenUsage,
-            billing: value.billing,
+            billing: billingRevision === accountRevision ? value.billing : null,
           }));
           setError("");
         }
@@ -140,11 +153,18 @@ export default function UsageStrip({ id, external }: { id: string; external: boo
       }
     };
     globalThis.addEventListener("codices:usage", event);
+    const accountChanged = () => {
+      setAccount(null);
+      setUsage((old) => ({ ...old, billing: null }));
+      setOpen(null);
+    };
+    globalThis.addEventListener("codices:account-changed", accountChanged);
     return () => {
       mounted.current = false;
       clearInterval(refresh);
       clearTimeout(completed);
       globalThis.removeEventListener("codices:usage", event);
+      globalThis.removeEventListener("codices:account-changed", accountChanged);
     };
   }, [id, external, load]);
   useEffect(() => {

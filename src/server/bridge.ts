@@ -1,5 +1,6 @@
 import type {
   ApprovalMode,
+  BillingHistory,
   BillingSummary,
   Bootstrap,
   ChatProfile,
@@ -22,6 +23,7 @@ import type { Config } from "./config.ts";
 import { CodexRpc, RpcError, type RpcMessage } from "./rpc.ts";
 import { ProfileStore } from "./store.ts";
 import { isHeaderOnlyRollout } from "./history.ts";
+import { CreditUsageLedger, normalizeAccountUsage } from "./billing-history.ts";
 import {
   normalizeBilling,
   normalizeThreadBilling,
@@ -45,6 +47,19 @@ export const EFFORTS = new Set([
   "ultra",
 ]);
 
+type AccountResponse = {
+  account: Bootstrap["account"];
+  workspaceRouting?: NonNullable<Bootstrap["account"]>["workspaceRouting"];
+};
+function accountMetadata(result: AccountResponse): Bootstrap["account"] {
+  return result.account
+    ? {
+      ...result.account,
+      ...(result.workspaceRouting ? { workspaceRouting: result.workspaceRouting } : {}),
+    }
+    : null;
+}
+
 export class Bridge {
   rpc: CodexRpc;
   store: ProfileStore;
@@ -61,6 +76,11 @@ export class Bridge {
   #rolloutUsage = new RolloutUsageReader();
   #billingCache: { value: BillingSummary; expires: number } | null = null;
   #billingPending: Promise<BillingSummary> | null = null;
+  #creditLedger: CreditUsageLedger;
+  #billingHistoryCache: { value: BillingHistory; expires: number } | null = null;
+  #billingHistoryPending: Promise<BillingHistory> | null = null;
+  #accountUsage: ReturnType<typeof normalizeAccountUsage> | null = null;
+  #billingGeneration = 0;
   #threadBillingCache = new Map<string, { value: ThreadBilling | null; expires: number }>();
   #threadBillingPending = new Map<string, Promise<ThreadBilling | null>>();
   #imageItems = new Map<string, { images: TranscriptImage[]; cwd?: string; revision: number }>();
@@ -79,6 +99,7 @@ export class Bridge {
   constructor(public config: Config, rpc = new CodexRpc()) {
     this.rpc = rpc;
     this.store = new ProfileStore(config.dataDir);
+    this.#creditLedger = new CreditUsageLedger(config.dataDir);
     rpc.onMessage = (message) => this.#onMessage(message);
     rpc.onExit = (error) => {
       this.status = { status: "error", error: error.message };
@@ -87,6 +108,9 @@ export class Bridge {
       this.requests.clear();
       this.#tokenUsage.clear();
       this.#billingCache = null;
+      this.#billingHistoryCache = null;
+      this.#accountUsage = null;
+      this.#billingGeneration++;
       this.#threadBillingCache.clear();
       this.#clearImages();
       this.emit({ type: "connection", ...this.status });
@@ -113,12 +137,15 @@ export class Bridge {
       const info = await this.rpc.start(this.config.codexBin);
       const [models, account] = await Promise.all([
         this.rpc.call<{ data: Model[] }>("model/list", { limit: 100 }),
-        this.rpc.call<{ account: Bootstrap["account"] }>("account/read", { refreshToken: false }),
+        this.rpc.call<AccountResponse>("account/read", { refreshToken: false }),
       ]);
       this.models = models.data;
-      this.account = account.account;
+      this.account = accountMetadata(account);
       // A new runtime/account must not inherit cached estimates from the prior connection.
       this.#billingCache = null;
+      this.#billingHistoryCache = null;
+      this.#accountUsage = null;
+      this.#billingGeneration++;
       this.#threadBillingCache.clear();
       this.#clearImages();
       this.status = { status: "ready", version: info.userAgent };
@@ -143,7 +170,7 @@ export class Bridge {
       models: this.models,
       account: this.account,
       home: this.config.home,
-      capabilities: { approvalModes: true },
+      capabilities: { approvalModes: true, billingHistory: true },
     };
   }
   emit(event: ServerEvent) {
@@ -172,6 +199,24 @@ export class Bridge {
       this.emit({ type: "request", request });
       return;
     }
+    if (message.method === "account/updated") {
+      const generation = ++this.#billingGeneration;
+      this.account = null;
+      this.#billingCache = null;
+      this.#billingHistoryCache = null;
+      this.#accountUsage = null;
+      this.#threadBillingCache.clear();
+      this.rpc.call<AccountResponse>("account/read", { refreshToken: false })
+        .then((result) => {
+          if (this.#billingGeneration !== generation) return;
+          this.account = accountMetadata(result);
+          this.#billingGeneration++;
+          this.#billingCache = null;
+          this.#billingHistoryCache = null;
+          this.#accountUsage = null;
+          this.emit({ type: "notification", method: "account/metadataUpdated", params: {} });
+        }).catch(() => {});
+    }
     if (message.method === "thread/tokenUsage/updated" && typeof params.threadId === "string") {
       const usage = normalizeTokenUsage(params.tokenUsage);
       if (usage) this.#tokenUsage.set(params.threadId, usage);
@@ -195,9 +240,20 @@ export class Bridge {
     }
     if (message.method === "account/rateLimits/updated") {
       const value = normalizeBilling(params, this.account);
-      // A notification lacks ordinaryUsageAllowed; retain only the last explicit answer.
-      value.ordinaryUsageAllowed = this.#billingCache?.value.ordinaryUsageAllowed ?? null;
-      this.#billingCache = { value, expires: Date.now() + 60000 };
+      const previous = this.#billingCache?.value;
+      const hasCounter = value.individualLimit !== null;
+      // Native notifications can be sparse. Retain display metadata, but a quota-only
+      // notification cannot postpone the next complete account read or fresh counter sample.
+      value.ordinaryUsageAllowed = previous?.ordinaryUsageAllowed ?? null;
+      value.accountId ??= previous?.accountId ?? null;
+      value.primary ??= previous?.primary ?? null;
+      value.secondary ??= previous?.secondary ?? null;
+      value.credits ??= previous?.credits ?? null;
+      value.individualLimit ??= previous?.individualLimit ?? null;
+      this.#billingCache = { value, expires: hasCounter ? Date.now() + 60000 : 0 };
+      // Store only observed counter changes. Initial totals and intervals without coverage
+      // never become fabricated daily charges. Notification handling remains nonblocking.
+      if (hasCounter) this.#creditLedger.observe(this.account, value, new Date()).catch(() => {});
     }
     if (message.method === "thread/started") {
       const thread = params.thread as (Thread & { path?: string | null }) | undefined;
@@ -458,18 +514,38 @@ export class Bridge {
   async billing(): Promise<BillingSummary> {
     this.ready();
     if (this.#billingCache && this.#billingCache.expires > Date.now()) {
+      const routedId = this.account?.workspaceRouting?.chatgptAccountId;
+      if (
+        routedId && this.#billingCache.value.accountId &&
+        routedId !== this.#billingCache.value.accountId
+      ) {
+        throw new HttpError(409, "The workspace changed. Reconnect Codices to refresh billing.");
+      }
       return this.#billingCache.value;
     }
     if (this.#billingPending) return await this.#billingPending;
+    const generation = this.#billingGeneration;
+    const account = this.account;
     this.#billingPending = (async () => {
       let value: BillingSummary;
       try {
         const result = await this.rpc.call("account/rateLimits/read", {
           excludeResetCreditDetails: true,
         }, 15000);
-        value = normalizeBilling(result, this.account);
+        value = normalizeBilling(result, account);
       } catch {
-        value = normalizeBilling(null, this.account);
+        value = normalizeBilling(null, account);
+      }
+      if (generation !== this.#billingGeneration) {
+        throw new HttpError(409, "The account changed. Refresh billing to load its usage.");
+      }
+      const routedId = account?.workspaceRouting?.chatgptAccountId;
+      if (routedId && value.accountId && routedId !== value.accountId) {
+        throw new HttpError(409, "The workspace changed. Reconnect Codices to refresh billing.");
+      }
+      await this.#creditLedger.observe(account, value, new Date());
+      if (generation !== this.#billingGeneration) {
+        throw new HttpError(409, "The account changed. Refresh billing to load its usage.");
       }
       this.#billingCache = { value, expires: Date.now() + 60000 };
       return value;
@@ -478,11 +554,67 @@ export class Bridge {
     });
     return await this.#billingPending;
   }
+  /** Native dated activity plus locally recorded spend-counter changes; no model requests. */
+  async billingHistory(): Promise<BillingHistory> {
+    this.ready();
+    if (this.#billingHistoryCache && this.#billingHistoryCache.expires > Date.now()) {
+      return this.#billingHistoryCache.value;
+    }
+    if (this.#billingHistoryPending) return await this.#billingHistoryPending;
+    const generation = this.#billingGeneration;
+    const identity = this.account;
+    this.#billingHistoryPending = (async () => {
+      const warnings: string[] = [];
+      const [account, activity] = await Promise.all([
+        this.billing(),
+        this.rpc.call("account/usage/read", {}, 15000).then(normalizeAccountUsage).catch(() => {
+          warnings.push(
+            this.#accountUsage?.tokenHistoryAvailable
+              ? "Token history could not be refreshed. Showing the last available token counts."
+              : "Daily token history is not available from this Codex connection.",
+          );
+          return this.#accountUsage ?? normalizeAccountUsage(null);
+        }),
+      ]);
+      if (generation !== this.#billingGeneration) {
+        throw new HttpError(409, "The account changed. Refresh billing to load its usage.");
+      }
+      this.#accountUsage = activity;
+      const recorded = await this.#creditLedger.snapshot(identity, account);
+      if (generation !== this.#billingGeneration) {
+        throw new HttpError(409, "The account changed. Refresh billing to load its usage.");
+      }
+      const dates = new Map(activity.days.map((day) => [day.date, { ...day }]));
+      for (const day of recorded.days) {
+        dates.set(day.date, {
+          date: day.date,
+          tokens: dates.get(day.date)?.tokens ?? null,
+          trackedCreditsMicros: day.trackedCreditsMicros,
+        });
+      }
+      const value: BillingHistory = {
+        fetchedAt: new Date().toISOString(),
+        timeZone: "UTC",
+        account,
+        tokenHistoryAvailable: activity.tokenHistoryAvailable,
+        lifetimeTokens: activity.lifetimeTokens,
+        days: [...dates.values()].sort((a, b) => a.date.localeCompare(b.date)),
+        tracking: recorded.tracking,
+        ...(warnings.length ? { warnings } : {}),
+      };
+      this.#billingHistoryCache = { value, expires: Date.now() + 60000 };
+      return value;
+    })().finally(() => {
+      this.#billingHistoryPending = null;
+    });
+    return await this.#billingHistoryPending;
+  }
   async #readThreadBilling(id: string): Promise<ThreadBilling | null> {
     const cached = this.#threadBillingCache.get(id);
     if (cached && cached.expires > Date.now()) return cached.value;
     const pending = this.#threadBillingPending.get(id);
     if (pending) return await pending;
+    const generation = this.#billingGeneration;
     const read = (async () => {
       let value: ThreadBilling | null = null;
       try {
@@ -491,6 +623,7 @@ export class Bridge {
           id,
         );
       } catch { /* This optional route is not present or entitled in every runtime. */ }
+      if (generation !== this.#billingGeneration) return null;
       this.#threadBillingCache.set(id, { value, expires: Date.now() + 60000 });
       return value;
     })().finally(() => this.#threadBillingPending.delete(id));

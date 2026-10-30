@@ -273,7 +273,10 @@ Deno.test("account usage refreshes coalesce and cache; notification fields do no
     rpc.onMessage({
       method: "account/rateLimits/updated",
       params: {
-        rateLimits: { primary: { usedPercent: 0, windowDurationMins: 300, resetsAt: 99999 } },
+        rateLimits: {
+          primary: { usedPercent: 0, windowDurationMins: 300, resetsAt: 99999 },
+          individualLimit: { limit: "1000", used: "0", remainingPercent: 100, resetsAt: 99999 },
+        },
       },
     });
     const next = await b.billing();

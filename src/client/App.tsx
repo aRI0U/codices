@@ -1,6 +1,7 @@
 import { type DragEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   Bell,
+  ChartNoAxesCombined,
   Code2,
   Columns3,
   Command,
@@ -20,6 +21,8 @@ import { errorText } from "./utils.ts";
 import ChatPane from "./ChatPane.tsx";
 import Launcher from "./Launcher.tsx";
 import ChatHistory from "./ChatHistory.tsx";
+import BillingHistoryPanel, { invalidateBillingHistory } from "./BillingHistory.tsx";
+import { invalidateAccountBilling } from "./UsageStrip.tsx";
 import { type DropEdge, groupByCwd, moveChat, moveWorkspace, workspaceLabel } from "./groups.ts";
 
 type Panel = { id: string; width: number };
@@ -63,6 +66,7 @@ export default function App() {
     readStorage<string>("theme", "dark") === "light" ? "light" : "dark"
   );
   const [shortcuts, setShortcuts] = useState(false);
+  const [billingOpen, setBillingOpen] = useState(false);
   const [notify, setNotify] = useState(false);
   const [dragging, setDragging] = useState<LayoutDrag | null>(null);
   const [dropTarget, setDropTarget] = useState<LayoutDrop | null>(null);
@@ -244,6 +248,10 @@ export default function App() {
         return;
       }
       if (event.type === "connection") {
+        invalidateBillingHistory();
+        invalidateAccountBilling();
+        setBillingOpen(false);
+        globalThis.dispatchEvent(new Event("codices:account-changed"));
         setBootstrap((old) =>
           old
             ? {
@@ -291,6 +299,13 @@ export default function App() {
           )
         );
       } else if (event.type === "notification") {
+        if (["account/updated", "account/metadataUpdated"].includes(event.method)) {
+          invalidateBillingHistory();
+          invalidateAccountBilling();
+          setBillingOpen(false);
+          globalThis.dispatchEvent(new Event("codices:account-changed"));
+          api<Bootstrap>("/bootstrap").then(setBootstrap).catch(() => {});
+        }
         if (
           ["thread/tokenUsage/updated", "account/rateLimits/updated", "turn/completed"].includes(
             event.method,
@@ -341,6 +356,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
       if (!(e.metaKey || e.ctrlKey)) return;
       if (/^[1-8]$/.test(e.key)) {
         const panel = panelsRef.current[Number(e.key) - 1];
@@ -446,6 +462,18 @@ export default function App() {
             onVSCode={openVSCode}
           />
           <div className="sidebar-layout-actions">
+            {bootstrap?.capabilities?.billingHistory && (
+              <button
+                type="button"
+                className="equal-widths-button"
+                data-testid="open-billing"
+                aria-label="Usage & billing"
+                title="Daily and weekly account usage"
+                onClick={() => setBillingOpen(true)}
+              >
+                <ChartNoAxesCombined size={13} /> Billing
+              </button>
+            )}
             <button
               type="button"
               className="equal-widths-button"
@@ -692,6 +720,7 @@ export default function App() {
           )}
         </div>
       </main>
+      {billingOpen && <BillingHistoryPanel onClose={() => setBillingOpen(false)} />}
       {launcher && (
         <div
           className="modal-backdrop"

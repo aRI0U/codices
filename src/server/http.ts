@@ -38,6 +38,9 @@ export function createHandler(bridge: Bridge) {
       }
       if (request.method === "GET" && path === "/api/events") return events(request, bridge);
       if (request.method === "GET" && path === "/api/billing") return json(await bridge.billing());
+      if (request.method === "GET" && path === "/api/billing/history") {
+        return json(await bridge.billingHistory());
+      }
       if (request.method === "GET" && path === "/api/threads") {
         return json(await bridge.list(url.searchParams));
       }

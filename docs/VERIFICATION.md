@@ -1,5 +1,30 @@
 # Verification
 
+## Account billing dashboard
+
+The sidebar billing panel has deterministic browser coverage for lazy loading, today/week/month
+totals, 7/30/90-day ranges, Monday-based weekly grouping, token/credit chart selection, explicit
+missing values, refresh errors and retry, modal focus and dismissal, and narrow/light layouts.
+Opening the panel preserves drafts, chat order, widths, and focus without sending chat mutations.
+
+Calendar tests cover year/month/week boundaries, DST-independent date arithmetic, partial coverage,
+duplicate days, and exact summation of integer credit micros. Ledger tests cover private atomic
+persistence, first-sample baselines, zero versus unavailable usage, concurrency, workspace identity,
+offline/midnight/reset gaps, corrections and high-water recovery, unsupported units, and corrupt or
+unwritable stores. HTTP/backend integration checks verify native account reads coalesce and cache,
+history dates/unknown amounts survive normalization, and no turns or resumes are issued.
+
+Read-only inspection of the installed runtime confirmed that `account/usage/read {}` returns daily
+token history for the signed-in account, and that its workspace routing ID matches the native
+rate-limit snapshot's account ID. Its schema exposes no dated credit or USD billing buckets. The
+dashboard therefore labels locally observed counter changes separately from historical tokens.
+
+Verified on 2026-10-30: `deno task verify` passed 113 tests and the production build. The full
+browser suite passed, including account-change cache invalidation. A separate real-runtime/browser
+check loaded native daily history, confirmed matching workspace IDs and the initial credit baseline,
+rendered the dashboard, and read existing chats without sending messages. Use
+`deno task test:runtime --billing` for the read-only account-history audit against a running server.
+
 Checks performed on 28 October 2026 with Deno 2.8.1, Chrome 156, and the installed Codex
 0.164.0-alpha.11.1 runtime.
 
