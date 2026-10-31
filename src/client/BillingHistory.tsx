@@ -1,7 +1,15 @@
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChartNoAxesColumnIncreasing, RefreshCw, X } from "lucide-react";
 import type { BillingHistory as History } from "../shared/types.ts";
-import { api } from "./api.ts";
+import { api, readStorage, writeStorage } from "./api.ts";
+import {
+  creditsToUsdFromQuote,
+  creditsToUsdMicros,
+  formatUsdMicros,
+  parseUsdRate,
+  tokensToUsdFromQuote,
+  tokensToUsdMicros,
+} from "./billing-usd.ts";
 import {
   calendarDate,
   dateLabel,
@@ -47,7 +55,25 @@ function reportedAmount(value: string): string {
     : "Not reported";
 }
 
-function Summary({ label, period }: { label: string; period: UsagePeriod }) {
+type UsdSettings = { basis: "credits" | "tokens"; creditRate: string; tokenRate: string };
+function savedUsdSettings(key: string | null): UsdSettings {
+  const value = key ? readStorage<Partial<UsdSettings> | null>(key, null) : null;
+  return {
+    basis: value?.basis === "tokens" ? "tokens" : "credits",
+    creditRate: parseUsdRate(value?.creditRate) ?? "",
+    tokenRate: parseUsdRate(value?.tokenRate) ?? "",
+  };
+}
+function decimalMicros(value: string): string | null {
+  if (!/^\d{1,24}(?:\.\d{1,24})?$/.test(value)) return null;
+  const [whole, fraction = ""] = value.split(".");
+  return (BigInt(whole) * 1000000n + BigInt(fraction.slice(0, 6).padEnd(6, "0")) +
+    (fraction.length > 6 && fraction[6] >= "5" ? 1n : 0n)).toString();
+}
+
+function Summary(
+  { label, period, usd }: { label: string; period: UsagePeriod; usd: string | null },
+) {
   return (
     <div
       className="billing-summary"
@@ -60,6 +86,12 @@ function Summary({ label, period }: { label: string; period: UsagePeriod }) {
       </small>
       <div>
         {formatCredits(period.trackedCreditsMicros)} <span>tracked credits</span>
+      </div>
+      <div
+        className="billing-usd-summary"
+        data-testid={`billing-usd-${label.toLowerCase().replaceAll(" ", "-")}`}
+      >
+        {usd === null ? "Not reported" : `Est. ${formatUsdMicros(usd)}`} <span>USD</span>
       </div>
     </div>
   );
@@ -74,7 +106,20 @@ export default function BillingHistory({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [range, setRange] = useState(30);
   const [group, setGroup] = useState<"daily" | "weekly">("daily");
-  const [metric, setMetric] = useState<"tokens" | "credits">("tokens");
+  const [metric, setMetric] = useState<"tokens" | "credits" | "usd">("tokens");
+  const [usdPreference, setUsdPreference] = useState<
+    { key: string | null; value: UsdSettings } | null
+  >(null);
+  const usdStorageKey = history?.account.accountId
+    ? `billing-usd:${history.account.authType}:${history.account.accountId}`
+    : null;
+  const savedUsd = useMemo(() => savedUsdSettings(usdStorageKey), [usdStorageKey]);
+  const usdSettings = usdPreference?.key === usdStorageKey ? usdPreference.value : savedUsd;
+  const updateUsd = (patch: Partial<UsdSettings>) => {
+    const value = { ...usdSettings, ...patch };
+    setUsdPreference({ key: usdStorageKey, value });
+    if (usdStorageKey) writeStorage(usdStorageKey, value);
+  };
   const [selected, setSelected] = useState<string | null>(null);
   const refresh = useCallback((force = false): Promise<void> => {
     if (request.current) return request.current;
@@ -118,8 +163,32 @@ export default function BillingHistory({ onClose }: { onClose: () => void }) {
   const today = calendarDate(new Date());
   const days = history?.days ?? [];
   const periods = historyPeriods(days, today, range, group);
+  const quote = history?.usdQuote;
+  const creditUsd = (credits: string | null) =>
+    usdSettings.creditRate === ""
+      ? creditsToUsdFromQuote(credits, quote)
+      : creditsToUsdMicros(credits, usdSettings.creditRate);
+  const periodUsd = (period: UsagePeriod) =>
+    usdSettings.basis === "credits"
+      ? creditUsd(period.trackedCreditsMicros)
+      : usdSettings.tokenRate === ""
+      ? tokensToUsdFromQuote(period.tokens, quote)
+      : tokensToUsdMicros(period.tokens, usdSettings.tokenRate);
+  const dollars = periods.map(periodUsd);
+  const rate = usdSettings.basis === "credits" ? usdSettings.creditRate : usdSettings.tokenRate;
+  const nativeRate = usdSettings.basis === "credits"
+    ? creditsToUsdFromQuote("1000000", quote)
+    : tokensToUsdFromQuote(1000000, quote);
+  const rateLabel = usdSettings.basis === "credits" ? "USD per credit" : "USD per 1M tokens";
+  const rateValid = rate === "" || parseUsdRate(rate) !== null;
   const values = periods.map((period) =>
-    metric === "tokens" ? BigInt(period.tokens ?? 0) : BigInt(period.trackedCreditsMicros ?? "0")
+    BigInt(
+      (metric === "tokens"
+        ? period.tokens
+        : metric === "credits"
+        ? period.trackedCreditsMicros
+        : periodUsd(period)) ?? "0",
+    )
   );
   const max = values.reduce((largest, value) => value > largest ? value : largest, 0n);
   const selection = periods.find((period) => period.start === selected);
@@ -216,6 +285,13 @@ export default function BillingHistory({ onClose }: { onClose: () => void }) {
                   {new Date(limit.resetsAt * 1000).toLocaleDateString()}
                 </small>
               )}
+              {limit && spendUnit === "credits" && (
+                <small data-testid="billing-period-usd">
+                  {creditUsd(decimalMicros(limit.used)) === null
+                    ? "USD estimate not reported"
+                    : `Est. ${formatUsdMicros(creditUsd(decimalMicros(limit.used)))}`}
+                </small>
+              )}
             </div>
             <div>
               <span>Remaining</span>
@@ -247,13 +323,92 @@ export default function BillingHistory({ onClose }: { onClose: () => void }) {
             </div>
           </div>
           <div className="billing-summaries">
-            <Summary label="Today" period={periodSummary(days, today, today)} />
-            <Summary label="This week" period={periodSummary(days, weekStart(today), today)} />
+            <Summary
+              label="Today"
+              period={periodSummary(days, today, today)}
+              usd={periodUsd(periodSummary(days, today, today))}
+            />
+            <Summary
+              label="This week"
+              period={periodSummary(days, weekStart(today), today)}
+              usd={periodUsd(periodSummary(days, weekStart(today), today))}
+            />
             <Summary
               label="This month"
               period={periodSummary(days, `${today.slice(0, 7)}-01`, today)}
+              usd={periodUsd(periodSummary(days, `${today.slice(0, 7)}-01`, today))}
             />
           </div>
+          <div className="billing-usd-conversion">
+            <label>
+              Dollar estimate from{" "}
+              <select
+                data-testid="billing-usd-conversion"
+                aria-label="Dollar conversion basis"
+                value={usdSettings.basis}
+                onChange={(event) =>
+                  updateUsd({ basis: event.target.value as UsdSettings["basis"] })}
+              >
+                <option value="credits">Tracked credits</option>
+                <option value="tokens">Token usage (approximate)</option>
+              </select>
+            </label>
+            <details data-testid="billing-usd-rate-settings">
+              <summary>Conversion rate</summary>
+              <div className="billing-usd-rate-fields">
+                <label>
+                  {rateLabel}
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-testid="billing-usd-rate"
+                    aria-label={rateLabel}
+                    aria-invalid={!rateValid}
+                    value={rate}
+                    placeholder={nativeRate === null ? "Enter rate" : formatCredits(nativeRate, 6)}
+                    onChange={(event) =>
+                      updateUsd(
+                        usdSettings.basis === "credits"
+                          ? { creditRate: event.target.value }
+                          : { tokenRate: event.target.value },
+                      )}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="text-button"
+                  data-testid="billing-usd-auto"
+                  onClick={() =>
+                    updateUsd(
+                      usdSettings.basis === "credits" ? { creditRate: "" } : { tokenRate: "" },
+                    )}
+                >
+                  Use Codex pricing
+                </button>
+              </div>
+              <small>
+                Leave blank to use Codex’s estimate. Overrides are saved for this account in this
+                browser.
+              </small>
+              {!rateValid && (
+                <small role="status">Enter a nonnegative rate with up to six decimal places.</small>
+              )}
+            </details>
+          </div>
+          <p className="billing-usd-source" data-testid="billing-usd-source">
+            {rate === "" && nativeRate === null
+              ? "A dollar conversion is not available yet. You can enter your rate under Conversion rate."
+              : `Using ${rate === "" ? "Codex-derived" : "your saved"} $${
+                rate === "" ? formatCredits(nativeRate, 6) : (parseUsdRate(rate) ?? "—")
+              } ${usdSettings.basis === "credits" ? "per credit" : "per 1M tokens"}.`}{" "}
+            {usdSettings.basis === "tokens"
+              ? "Token estimates use a blended rate from a recent chat unless overridden; historical model and cache mix may differ."
+              : "Dollar values cover recorded credit usage; earlier unrecorded days remain unknown."}
+            {" "}
+            Estimates are not an invoice.
+          </p>
           <div className="billing-history-controls">
             <label>
               Show{" "}
@@ -261,10 +416,11 @@ export default function BillingHistory({ onClose }: { onClose: () => void }) {
                 data-testid="billing-history-metric"
                 aria-label="Usage chart metric"
                 value={metric}
-                onChange={(event) => setMetric(event.target.value as "tokens" | "credits")}
+                onChange={(event) => setMetric(event.target.value as "tokens" | "credits" | "usd")}
               >
                 <option value="tokens">Tokens</option>
                 <option value="credits">Tracked credits</option>
+                <option value="usd">Estimated USD</option>
               </select>
             </label>
             <div>
@@ -299,14 +455,24 @@ export default function BillingHistory({ onClose }: { onClose: () => void }) {
             className="billing-chart"
             role="group"
             aria-label={`${group === "daily" ? "Daily" : "Weekly"} ${
-              metric === "tokens" ? "token" : "tracked credit"
+              metric === "tokens"
+                ? "token"
+                : metric === "credits"
+                ? "tracked credit"
+                : "estimated USD"
             } usage chart`}
           >
             {periods.map((period, index) => {
-              const value = metric === "tokens" ? period.tokens : period.trackedCreditsMicros;
+              const value = metric === "tokens"
+                ? period.tokens
+                : metric === "credits"
+                ? period.trackedCreditsMicros
+                : dollars[index];
               const formatted = metric === "tokens"
                 ? formatTokens(period.tokens)
-                : formatCredits(period.trackedCreditsMicros);
+                : metric === "credits"
+                ? formatCredits(period.trackedCreditsMicros)
+                : formatUsdMicros(dollars[index]);
               return (
                 <button
                   type="button"
@@ -318,10 +484,18 @@ export default function BillingHistory({ onClose }: { onClose: () => void }) {
                     "--bar-height": `${max ? Number(values[index] * 10000n / max) / 100 : 0}%`,
                   } as CSSProperties}
                   title={`${periodLabel(period)}: ${formatted} ${
-                    metric === "tokens" ? "tokens" : "tracked credits"
+                    metric === "tokens"
+                      ? "tokens"
+                      : metric === "credits"
+                      ? "tracked credits"
+                      : "estimated USD"
                   }`}
                   aria-label={`${periodLabel(period)}: ${formatted} ${
-                    metric === "tokens" ? "tokens" : "tracked credits"
+                    metric === "tokens"
+                      ? "tokens"
+                      : metric === "credits"
+                      ? "tracked credits"
+                      : "estimated USD"
                   }`}
                   aria-pressed={selected === period.start}
                   onClick={() => setSelected((old) => old === period.start ? null : period.start)}
@@ -338,7 +512,9 @@ export default function BillingHistory({ onClose }: { onClose: () => void }) {
                 ? `${periodLabel(selection)} · ${
                   metric === "tokens"
                     ? `${formatTokens(selection.tokens)} tokens`
-                    : `${formatCredits(selection.trackedCreditsMicros)} tracked credits`
+                    : metric === "credits"
+                    ? `${formatCredits(selection.trackedCreditsMicros)} tracked credits`
+                    : `${formatUsdMicros(periodUsd(selection))} estimated USD`
                 }`
                 : max === 0n
                 ? "No reported usage in this view"
@@ -353,6 +529,7 @@ export default function BillingHistory({ onClose }: { onClose: () => void }) {
                   <th scope="col">{group === "daily" ? "Day" : "Week (Mon–Sun)"}</th>
                   <th scope="col">Tokens</th>
                   <th scope="col">Tracked credits</th>
+                  <th scope="col">Est. USD</th>
                 </tr>
               </thead>
               <tbody>
@@ -379,6 +556,14 @@ export default function BillingHistory({ onClose }: { onClose: () => void }) {
                         <small>{period.creditDays} of {period.days} days recorded</small>
                       )}
                     </td>
+                    <td data-testid="billing-usd-value">
+                      {formatUsdMicros(periodUsd(period))}
+                      {(usdSettings.basis === "credits" ? period.creditDays : period.tokenDays) >
+                          0 &&
+                        (usdSettings.basis === "credits" ? period.creditDays : period.tokenDays) <
+                          period.days &&
+                        <small>Partial data</small>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -399,8 +584,9 @@ export default function BillingHistory({ onClose }: { onClose: () => void }) {
                 </>
               )}
             Recorded credit changes are grouped by observation date in UTC and may lag activity or
-            omit time Codices was closed. Historical daily charges and dollar amounts aren’t
-            provided by the local Codex API. Credits aren’t converted to dollars.
+            omit time Codices was closed. USD estimates use native Codex pricing or your saved rate.
+            Token-based conversions are approximate because historical model and cache mix is
+            unknown.
             {history.tracking.gaps > 0 && (
               <>
                 {" "}

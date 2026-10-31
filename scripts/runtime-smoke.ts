@@ -52,12 +52,25 @@ if (Deno.args.includes("--billing")) {
     assert.equal(billing.account.accountId, bootstrap.account.workspaceRouting.chatgptAccountId);
   }
   assert.ok(!billing.tracking.available || billing.account.spendUnit === "credits");
+  if (billing.usdQuote) {
+    assert.match(billing.usdQuote.creditsMicros, /^\d+$/);
+    assert.ok(BigInt(billing.usdQuote.creditsMicros) > 0n);
+    assert.match(billing.usdQuote.usdMicros, /^\d+$/);
+    assert.ok(Number.isFinite(Date.parse(billing.usdQuote.updatedAt)));
+    assert.ok(
+      billing.usdQuote.totalTokens === null ||
+        (Number.isSafeInteger(billing.usdQuote.totalTokens) && billing.usdQuote.totalTokens > 0),
+    );
+  }
+  if (Deno.args.includes("--usd")) {
+    assert.ok(billing.usdQuote, "The current account must report a native USD conversion quote");
+  }
   console.log(
     `Billing history readable; ${billing.days.length} dated buckets; token history ${
       billing.tokenHistoryAvailable ? "available" : "not reported"
     }; credit tracking ${
       billing.tracking.available ? "available" : "not reported"
-    }; no model requests.`,
+    }; USD conversion ${billing.usdQuote ? "available" : "not reported"}; no model requests.`,
   );
 }
 const ids = new Set<string>();

@@ -25,6 +25,18 @@ check loaded native daily history, confirmed matching workspace IDs and the init
 rendered the dashboard, and read existing chats without sending messages. Use
 `deno task test:runtime --billing` for the read-only account-history audit against a running server.
 
+Dollar-conversion checks cover exact native credit/USD ratios, blended token estimates, large
+integer values, rounding, missing data versus zero, and invalid custom rates. Backend fixtures
+verify bounded metadata-only quote discovery, caches, optional failures, and account changes.
+Browser checks exercise USD summaries/table/chart, historical token mode, current-period values with
+native decimal precision, custom-rate persistence and reset, absent quotes, and isolation between
+workspaces.
+
+Verified on 2026-10-31: all 128 tests and the full browser suite passed. A separate real-account
+server/browser check confirmed a native USD quote, billing-period conversion, historical token
+conversion, and the USD chart without inference. `deno task test:runtime --billing --usd` requires a
+native dollar quote when auditing a running account that supports it.
+
 Checks performed on 28 October 2026 with Deno 2.8.1, Chrome 156, and the installed Codex
 0.164.0-alpha.11.1 runtime.
 

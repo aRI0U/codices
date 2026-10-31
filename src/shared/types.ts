@@ -167,6 +167,14 @@ export interface BillingHistoryDay {
   /** Recorded changes to the account's spend counter, never a token-price conversion. */
   trackedCreditsMicros: string | null;
 }
+/** A native thread estimate pair for this account; no fixed credit price is assumed. */
+export interface BillingUsdQuote {
+  creditsMicros: string;
+  usdMicros: string;
+  /** Present only when every native billing group reports a safe token total. */
+  totalTokens: number | null;
+  updatedAt: string;
+}
 export interface BillingHistory {
   fetchedAt: string;
   timeZone: "UTC";
@@ -174,6 +182,7 @@ export interface BillingHistory {
   tokenHistoryAvailable: boolean;
   lifetimeTokens: number | null;
   warnings?: string[];
+  usdQuote?: BillingUsdQuote | null;
   days: BillingHistoryDay[];
   tracking: {
     startedAt: string | null;

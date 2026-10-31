@@ -2159,6 +2159,58 @@ select option {
   color: var(--muted);
   font-size: 10px;
 }
+.billing-summary > .billing-usd-summary {
+  margin-top: 3px;
+  color: var(--accent);
+}
+.billing-usd-conversion, .billing-usd-conversion > label, .billing-usd-rate-fields {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.billing-usd-conversion {
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.billing-usd-conversion select, .billing-usd-conversion input {
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
+  max-width: 100%;
+}
+.billing-usd-conversion input {
+  width: 110px;
+  margin-left: 6px;
+}
+.billing-usd-conversion input[aria-invalid="true"] {
+  border-color: var(--warning);
+}
+.billing-usd-conversion details[open] {
+  flex-basis: 100%;
+}
+.billing-usd-conversion summary {
+  cursor: pointer;
+}
+.billing-usd-rate-fields {
+  margin: 7px 0 4px;
+}
+.billing-usd-conversion details > small {
+  display: block;
+  font-size: 10px;
+  margin-bottom: 3px;
+}
+.billing-usd-source {
+  margin: 4px 0 12px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
 .billing-history-controls, .billing-history-controls > div, .billing-history-controls label {
   display: flex;
   align-items: center;

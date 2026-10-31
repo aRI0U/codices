@@ -40,7 +40,8 @@ the production service before starting development on the same API port.
 - See plots and image attachments inline; click an image to enlarge it inside Codices.
 - See token totals and Codex-reported billing estimates below each chat; click for a breakdown,
   account limits, and available credit information.
-- Open **Billing** in the sidebar for account token history, daily/weekly charts, and credit usage.
+- Open **Billing** in the sidebar for token history, daily/weekly charts, credit usage, and USD
+  estimates.
 - Answer approvals and questions inline, or stop a running turn.
 - Send guidance while Codex works to steer its active turn without interrupting it.
 - Drag chat titles to reorder chats within a folder; drag folder names to move whole groups.
@@ -72,8 +73,12 @@ For Business credit billing, Codices records changes to that counter once a minu
 runs, saving the resulting history locally across restarts. **Tracked credits** start with the first
 baseline and reflect the UTC date a change was observed; accounting can arrive late. Initial totals,
 offline gaps, resets, and intervals crossing midnight are never assigned to an invented spending
-date. Historical daily dollar charges are not exposed by the local runtime, so the panel does not
-convert tokens or credits into guessed prices. These background reads use no model tokens.
+date. **Est. USD** converts recorded credits using the USD/credit ratio in a recent native Codex
+billing estimate, with no fixed price assumed. The billing-period header uses the same conversion.
+Choose **Token usage (approximate)** to convert historical tokens at that chat's blended USD rate;
+different historical models and cache usage can change the true cost. **Conversion rate** offers
+optional account-specific overrides saved in this browser. Missing usage stays unreported, and all
+dollar values are estimates rather than invoice charges. These reads use no model tokens.
 
 ## Keyboard
 

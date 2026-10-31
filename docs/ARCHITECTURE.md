@@ -197,3 +197,25 @@ can refer to earlier activity. The ledger retains up to 400 dates per account an
 fingerprints, validates bounded reads, and disables writes if corrupted instead of destroying the
 previous store. Account changes invalidate billing caches, and in-flight reads cannot populate the
 new account's history. All sampling is read-only and requires no inference.
+
+### Dollar conversion
+
+The account history response optionally includes a native USD quote: the integer credit/USD micros
+from one matching native thread-billing result, its aggregate token count when every group reports
+one, and a fetch timestamp. No chat text, title, ID, or path enters the quote. Fresh per-chat
+billing is reused; otherwise a bounded metadata listing and at most three optional billing reads
+find a valid pair. Quotes, including unavailable results, coalesce and cache for five minutes within
+the account/workspace generation. Reconnects and account changes invalidate them. Failure to obtain
+a quote does not hide the token history.
+
+The browser converts observed credit counters with the native USD/credit ratio. An optional token
+mode applies that same chat's blended USD/token ratio to historical totals and explicitly labels the
+unknown historical model/cache mix. Ratios use integer arithmetic through the final micro-dollar
+rounding; there is no fixed credits-to-dollar constant or assumed model price. Daily/weekly table
+values, chart bars, and today/week/month summaries use the selected basis. The billing-period header
+always uses its native spend unit rather than a token total.
+
+Users may override USD per credit or USD per million tokens. Overrides and the selected basis are
+browser-local and scoped by auth type and stable workspace account ID; without that ID, they remain
+ephemeral. Invalid rates never become zero costs. A native-pricing reset clears only the selected
+override. All dollar conversions remain estimates, not issued invoice charges.

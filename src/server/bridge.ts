@@ -2,6 +2,7 @@ import type {
   ApprovalMode,
   BillingHistory,
   BillingSummary,
+  BillingUsdQuote,
   Bootstrap,
   ChatProfile,
   Effort,
@@ -60,6 +61,33 @@ function accountMetadata(result: AccountResponse): Bootstrap["account"] {
     : null;
 }
 
+function nativeUsdQuote(value: ThreadBilling | null, updatedAt: number): BillingUsdQuote | null {
+  const creditsMicros = value?.estimatedUsageCreditsMicros;
+  const usdMicros = value?.estimatedUsageUsdMicros;
+  if (
+    !value || !creditsMicros || !usdMicros || !/^\d+$/.test(creditsMicros) ||
+    !/^\d+$/.test(usdMicros) || BigInt(creditsMicros) <= 0n
+  ) return null;
+  let totalTokens: number | null = value.groups.length ? 0 : null;
+  for (const group of value.groups) {
+    if (
+      totalTokens === null || group.totalTokens === null ||
+      !Number.isSafeInteger(group.totalTokens) || group.totalTokens < 0 ||
+      !Number.isSafeInteger(totalTokens + group.totalTokens)
+    ) {
+      totalTokens = null;
+      break;
+    }
+    totalTokens += group.totalTokens;
+  }
+  return {
+    creditsMicros,
+    usdMicros,
+    totalTokens: totalTokens && totalTokens > 0 ? totalTokens : null,
+    updatedAt: new Date(updatedAt).toISOString(),
+  };
+}
+
 export class Bridge {
   rpc: CodexRpc;
   store: ProfileStore;
@@ -81,6 +109,13 @@ export class Bridge {
   #billingHistoryPending: Promise<BillingHistory> | null = null;
   #accountUsage: ReturnType<typeof normalizeAccountUsage> | null = null;
   #billingGeneration = 0;
+  #usdQuoteCache: { accountId: string; value: BillingUsdQuote | null; expires: number } | null =
+    null;
+  #usdQuotePending: {
+    accountId: string;
+    generation: number;
+    promise: Promise<BillingUsdQuote | null>;
+  } | null = null;
   #threadBillingCache = new Map<string, { value: ThreadBilling | null; expires: number }>();
   #threadBillingPending = new Map<string, Promise<ThreadBilling | null>>();
   #imageItems = new Map<string, { images: TranscriptImage[]; cwd?: string; revision: number }>();
@@ -111,6 +146,7 @@ export class Bridge {
       this.#billingHistoryCache = null;
       this.#accountUsage = null;
       this.#billingGeneration++;
+      this.#clearUsdQuote();
       this.#threadBillingCache.clear();
       this.#clearImages();
       this.emit({ type: "connection", ...this.status });
@@ -146,6 +182,7 @@ export class Bridge {
       this.#billingHistoryCache = null;
       this.#accountUsage = null;
       this.#billingGeneration++;
+      this.#clearUsdQuote();
       this.#threadBillingCache.clear();
       this.#clearImages();
       this.status = { status: "ready", version: info.userAgent };
@@ -205,6 +242,7 @@ export class Bridge {
       this.#billingCache = null;
       this.#billingHistoryCache = null;
       this.#accountUsage = null;
+      this.#clearUsdQuote();
       this.#threadBillingCache.clear();
       this.rpc.call<AccountResponse>("account/read", { refreshToken: false })
         .then((result) => {
@@ -214,6 +252,8 @@ export class Bridge {
           this.#billingCache = null;
           this.#billingHistoryCache = null;
           this.#accountUsage = null;
+          this.#clearUsdQuote();
+          this.#threadBillingCache.clear();
           this.emit({ type: "notification", method: "account/metadataUpdated", params: {} });
         }).catch(() => {});
     }
@@ -580,7 +620,10 @@ export class Bridge {
         throw new HttpError(409, "The account changed. Refresh billing to load its usage.");
       }
       this.#accountUsage = activity;
-      const recorded = await this.#creditLedger.snapshot(identity, account);
+      const [recorded, usdQuote] = await Promise.all([
+        this.#creditLedger.snapshot(identity, account),
+        this.#readUsdQuote(account),
+      ]);
       if (generation !== this.#billingGeneration) {
         throw new HttpError(409, "The account changed. Refresh billing to load its usage.");
       }
@@ -600,6 +643,7 @@ export class Bridge {
         lifetimeTokens: activity.lifetimeTokens,
         days: [...dates.values()].sort((a, b) => a.date.localeCompare(b.date)),
         tracking: recorded.tracking,
+        usdQuote,
         ...(warnings.length ? { warnings } : {}),
       };
       this.#billingHistoryCache = { value, expires: Date.now() + 60000 };
@@ -608,6 +652,66 @@ export class Bridge {
       this.#billingHistoryPending = null;
     });
     return await this.#billingHistoryPending;
+  }
+  #clearUsdQuote() {
+    this.#usdQuoteCache = null;
+    this.#usdQuotePending = null;
+    this.#threadBillingPending.clear();
+  }
+  /** A bounded, optional metadata lookup; only requested when the billing panel needs history. */
+  async #readUsdQuote(account: BillingSummary): Promise<BillingUsdQuote | null> {
+    const accountId = account.accountId;
+    if (!accountId || !/chatgpt/i.test(account.authType ?? "")) return null;
+    const generation = this.#billingGeneration;
+    const cached = this.#usdQuoteCache;
+    if (cached?.accountId === accountId && cached.expires > Date.now()) return cached.value;
+    const pending = this.#usdQuotePending;
+    if (pending?.accountId === accountId && pending.generation === generation) {
+      return await pending.promise;
+    }
+    const read = (async () => {
+      let value: BillingUsdQuote | null = null;
+      try {
+        const now = Date.now();
+        for (
+          const entry of [...this.#threadBillingCache.values()].sort((a, b) =>
+            b.expires - a.expires
+          )
+        ) {
+          if (entry.expires <= now) continue;
+          value = nativeUsdQuote(entry.value, entry.expires - 60000);
+          if (value) break;
+        }
+        if (!value) {
+          const result = await this.rpc.call<{ data: { id: string }[] }>("thread/list", {
+            limit: 3,
+            sortKey: "updated_at",
+            sortDirection: "desc",
+            modelProviders: [],
+            sourceKinds: ["cli", "vscode", "exec", "appServer", "unknown"],
+            useStateDbOnly: true,
+            archived: false,
+          }, 15000);
+          for (const thread of Array.isArray(result?.data) ? result.data.slice(0, 3) : []) {
+            if (generation !== this.#billingGeneration) return null;
+            if (typeof thread?.id !== "string" || !/^[a-zA-Z0-9_-]{1,200}$/.test(thread.id)) {
+              continue;
+            }
+            const billing = await this.#readThreadBilling(thread.id);
+            if (generation !== this.#billingGeneration) return null;
+            value = nativeUsdQuote(billing, Date.now());
+            if (value) break;
+          }
+        }
+      } catch { /* Optional native dollar estimates must not hide token or credit history. */ }
+      if (generation !== this.#billingGeneration) return null;
+      this.#usdQuoteCache = { accountId, value, expires: Date.now() + 5 * 60000 };
+      return value;
+    })().finally(() => {
+      if (this.#usdQuotePending?.promise === read) this.#usdQuotePending = null;
+    });
+    this.#usdQuotePending = { accountId, generation, promise: read };
+    return await read;
   }
   async #readThreadBilling(id: string): Promise<ThreadBilling | null> {
     const cached = this.#threadBillingCache.get(id);
@@ -626,7 +730,9 @@ export class Bridge {
       if (generation !== this.#billingGeneration) return null;
       this.#threadBillingCache.set(id, { value, expires: Date.now() + 60000 });
       return value;
-    })().finally(() => this.#threadBillingPending.delete(id));
+    })().finally(() => {
+      if (this.#threadBillingPending.get(id) === read) this.#threadBillingPending.delete(id);
+    });
     this.#threadBillingPending.set(id, read);
     return await read;
   }

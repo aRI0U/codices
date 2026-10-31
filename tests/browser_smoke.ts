@@ -203,16 +203,23 @@ const billingHistory: BillingHistory = {
   timeZone: "UTC",
   account: {
     ...billingSummary,
+    accountId: "billing-fixture-a",
     spendUnit: "credits",
     individualLimit: {
       limit: "1000",
-      used: "128.75",
+      used: "128.75000000001",
       remainingPercent: 87.125,
       resetsAt: now + 7 * 86400,
     },
   },
   tokenHistoryAvailable: true,
   lifetimeTokens: 1234567,
+  usdQuote: {
+    creditsMicros: "1000000",
+    usdMicros: "70000",
+    totalTokens: 10000,
+    updatedAt: new Date().toISOString(),
+  },
   days: billingDays,
   tracking: {
     available: true,
@@ -929,14 +936,24 @@ try {
     assert.ok(historyText.includes(label), `Billing history should explain ${label}`);
   }
   assert.ok(
-    historyText.includes("aren’t converted to dollars"),
-    "Credit observations must not be presented as guessed dollar charges",
+    historyText.includes("estimate"),
+    "Dollar conversions should be labeled as estimates",
+  );
+  assert.ok(
+    (await browser.evaluate<string>(
+      `document.querySelector('[data-testid="billing-usd-today"]').innerText`,
+    )).includes("$0.02"),
+    "Native USD/credit quotes should convert tracked credits automatically",
+  );
+  assert.ok(
+    historyText.includes("$9.01"),
+    "The billing-period counter should also display its native-derived USD estimate",
   );
   assert.equal(
     await browser.evaluate(
       `document.querySelector('[data-testid="billing-history-row"][data-date="${
         billingDate(-1)
-      }"] td:last-child').innerText`,
+      }"] td:nth-of-type(2)').innerText`,
     ),
     "0",
     "A reported zero credit change is different from an unreported amount",
@@ -945,11 +962,43 @@ try {
     await browser.evaluate(
       `document.querySelector('[data-testid="billing-history-row"][data-date="${
         billingDate(-2)
-      }"] td:last-child').innerText`,
+      }"] td:nth-of-type(2)').innerText`,
     ),
     "Not reported",
     "Days before credit tracking must remain unknown",
   );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector('[data-testid="billing-history-row"][data-date="${
+        billingDate(-1)
+      }"] [data-testid="billing-usd-value"]').innerText`,
+    ),
+    "$0.00",
+    "A known zero must convert to zero dollars",
+  );
+  assert.equal(
+    await browser.evaluate(
+      `document.querySelector('[data-testid="billing-history-row"][data-date="${
+        billingDate(-2)
+      }"] [data-testid="billing-usd-value"]').innerText`,
+    ),
+    "Not reported",
+    "Native credit conversion must not invent money for days without credit history",
+  );
+  await browser.select(testId("billing-usd-conversion"), "tokens");
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-history-row"][data-date="${
+      billingDate(-2)
+    }"] [data-testid="billing-usd-value"]').innerText === '$0.02'`,
+    "The optional blended token estimate should cover older token-only dates",
+  );
+  assert.ok(
+    (await browser.evaluate<string>(
+      `document.querySelector('[data-testid="billing-history"]').innerText`,
+    )).toLowerCase().includes("blended"),
+    "Token conversion should explain its approximate blended-rate basis",
+  );
+  await browser.select(testId("billing-usd-conversion"), "credits");
   await browser.select(testId("billing-history-period"), "7");
   await browser.waitFor(
     `document.querySelectorAll('[data-testid="billing-history-row"]').length === 7`,
@@ -981,10 +1030,28 @@ try {
     `document.querySelector('[aria-label="Weekly tracked credit usage chart"]')`,
     "The chart should switch to the selected credit metric",
   );
-  await browser.click(".billing-chart-column:last-child");
+  if (
+    !(await browser.evaluate<boolean>(
+      `document.querySelector('.billing-chart-column:last-child').getAttribute('aria-pressed') === 'true'`,
+    ))
+  ) await browser.click(".billing-chart-column:last-child");
   await browser.waitFor(
     `document.querySelector('.billing-chart-caption').innerText.includes('0.25 tracked credits')`,
     "Selecting a chart bar should expose its exact tracked credit amount",
+  );
+  await browser.select(testId("billing-history-metric"), "usd");
+  await browser.waitFor(
+    `document.querySelector('.billing-chart').getAttribute('aria-label').includes('USD')`,
+    "The chart should switch to estimated US dollars",
+  );
+  if (
+    !(await browser.evaluate<boolean>(
+      `document.querySelector('.billing-chart-column:last-child').getAttribute('aria-pressed') === 'true'`,
+    ))
+  ) await browser.click(".billing-chart-column:last-child");
+  await browser.waitFor(
+    `document.querySelector('.billing-chart-caption').innerText.includes('$0.02')`,
+    "The selected USD bar should display the converted weekly credit total",
   );
   await browser.select(testId("billing-history-group"), "daily");
   await browser.select(testId("billing-history-period"), "90");
@@ -1193,6 +1260,117 @@ try {
     "Account billing refreshes must not run chats",
   );
   console.log("✓ Account changes close billing and discard visible and closed cached snapshots");
+
+  await browser.click(testId("open-billing"));
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-usd-today"]')?.innerText.includes('$0.02')`,
+    "The native conversion should remain available after refreshing account history",
+  );
+  await browser.evaluate(
+    `document.querySelector('[data-testid="billing-usd-rate-settings"]').open = true`,
+  );
+  await browser.fill(testId("billing-usd-rate"), "0.04");
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-usd-today"]').innerText.includes('$0.01') && document.querySelector('[data-testid="billing-period-usd"]').innerText.includes('$5.15')`,
+    "A manual per-credit rate should update daily and billing-period estimates immediately",
+  );
+  await browser.select(testId("billing-usd-conversion"), "tokens");
+  await browser.fill(testId("billing-usd-rate"), "14");
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-history-row"][data-date="${
+      billingDate(-2)
+    }"] [data-testid="billing-usd-value"]').innerText.includes('$0.04')`,
+    "A manual blended token rate should also estimate older token-only dates",
+  );
+  await browser.click(testId("billing-usd-auto"));
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-history-row"][data-date="${
+      billingDate(-2)
+    }"] [data-testid="billing-usd-value"]').innerText.includes('$0.02')`,
+    "Returning to automatic token pricing should restore the native blended quote",
+  );
+  await browser.select(testId("billing-usd-conversion"), "credits");
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-usd-rate"]').value === '0.04'`,
+    "Credit and token conversion overrides should stay independent",
+  );
+  await browser.click('[aria-label="Close billing history"]');
+  await browser.navigate(`http://127.0.0.1:${server.addr.port}`);
+  await browser.waitFor(
+    `document.querySelector('[data-testid="open-billing"]') && document.querySelectorAll('.chat-pane').length === 2`,
+    "The existing workspace should reload before checking saved USD settings",
+  );
+  await browser.click(testId("open-billing"));
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-usd-today"]')?.innerText.includes('$0.01')`,
+    "The workspace-specific USD conversion should survive a full reload",
+  );
+
+  const nativeUsdQuote = billingHistory.usdQuote;
+  billingHistory.usdQuote = null;
+  billingHistory.account.accountId = "billing-fixture-b";
+  notification("account/updated", { authMode: "chatgpt", planType: "business" });
+  await browser.waitFor(
+    `!document.querySelector('[data-testid="billing-history"]')`,
+    "Switching workspaces should dismiss the previous conversion settings",
+  );
+  await browser.click(testId("open-billing"));
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-usd-today"]')?.innerText.includes('Not reported')`,
+    "An account without a native quote must not inherit a different workspace's custom rate",
+  );
+  await browser.evaluate(
+    `document.querySelector('[data-testid="billing-usd-rate-settings"]').open = true`,
+  );
+  assert.equal(
+    await browser.evaluate(`document.querySelector('[data-testid="billing-usd-rate"]').value`),
+    "",
+  );
+  await browser.fill(testId("billing-usd-rate"), "0.04");
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-usd-today"]').innerText.includes('$0.01')`,
+    "An explicit custom rate should work even when a native quote is unavailable",
+  );
+  await browser.fill(testId("billing-usd-rate"), "-1");
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-usd-today"]').innerText.includes('Not reported')`,
+    "Invalid conversion input must never become zero or a stale dollar estimate",
+  );
+  await browser.fill(testId("billing-usd-rate"), "0");
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-usd-today"]').innerText.includes('$0.00')`,
+    "An explicit zero-dollar rate remains different from an unavailable rate",
+  );
+  await browser.click(testId("billing-usd-auto"));
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-usd-today"]').innerText.includes('Not reported')`,
+    "Automatic pricing should remain unavailable when the account returned no quote",
+  );
+  billingHistory.usdQuote = nativeUsdQuote;
+  billingHistory.account.accountId = "billing-fixture-a";
+  notification("account/updated", { authMode: "chatgpt", planType: "business" });
+  await browser.waitFor(
+    `!document.querySelector('[data-testid="billing-history"]')`,
+    "Restoring the original workspace should clear the other account's billing snapshot",
+  );
+  await browser.click(testId("open-billing"));
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-usd-today"]')?.innerText.includes('$0.01')`,
+    "Returning to the original workspace should restore its saved custom rate",
+  );
+  await browser.evaluate(
+    `document.querySelector('[data-testid="billing-usd-rate-settings"]').open = true`,
+  );
+  await browser.click(testId("billing-usd-auto"));
+  await browser.waitFor(
+    `document.querySelector('[data-testid="billing-usd-today"]').innerText.includes('$0.02')`,
+    "Automatic native pricing should be restored before subsequent chat checks",
+  );
+  await browser.click('[aria-label="Close billing history"]');
+  assert.equal(received.length, mutationsBeforeBilling, "Dollar conversions must not run chats");
+  console.log(
+    "✓ Native USD quotes, optional blended token estimates, custom rates, and account isolation work without model requests",
+  );
 
   const density = await browser.evaluate<{
     sidebar: number;
