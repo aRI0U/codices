@@ -2099,18 +2099,58 @@ try {
     widths: [...document.querySelectorAll('.chat-pane')].map(pane => pane.getBoundingClientRect().width),
   })`);
   assert.ok(new Set(layoutBeforeEqual.widths).size > 1, "The button should resize unequal columns");
-  const expectedEqualWidth = await browser.evaluate<number>(`(() => {
+  const availableEqualWidth = `(() => {
     const area = document.querySelector('.panels-area');
     const style = getComputedStyle(area);
     const groups = area.querySelectorAll('.workspace-group').length;
     const count = area.querySelectorAll('.chat-pane').length;
     const available = area.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - (parseFloat(style.columnGap) || 0) * Math.max(0, groups - 1);
     return Math.max(340, Math.min(900, available / count));
-  })()`);
+  })()`;
+  const expectedEqualWidth = await browser.evaluate<number>(availableEqualWidth);
   await browser.click(testId("equal-column-widths"));
   await browser.waitFor(
     `(() => { const widths = [...document.querySelectorAll('.chat-pane')].map(pane => pane.getBoundingClientRect().width); return widths.length === ${reordered.length} && widths.every(width => Math.abs(width - ${expectedEqualWidth}) <= 1); })()`,
     "Equal widths should share the available workspace between all open columns",
+  );
+  const visibleSidebarArea = await browser.evaluate<number>(
+    `document.querySelector('.panels-area').clientWidth`,
+  );
+  await browser.click('[aria-label="Hide sidebar"]');
+  await browser.waitFor(
+    `!document.querySelector('.sidebar') && (() => {
+      const button = document.querySelector('[data-testid="equal-column-widths"]');
+      const bounds = button?.getBoundingClientRect();
+      return bounds && bounds.width > 0 && bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight;
+    })()`,
+    "Equal widths should remain visible and accessible when the sidebar is hidden",
+  );
+  const hiddenSidebarArea = await browser.evaluate<number>(
+    `document.querySelector('.panels-area').clientWidth`,
+  );
+  assert.ok(
+    hiddenSidebarArea > visibleSidebarArea,
+    "Hiding the sidebar should free space for the open chats",
+  );
+  const expectedHiddenWidth = await browser.evaluate<number>(availableEqualWidth);
+  assert.ok(
+    expectedHiddenWidth > expectedEqualWidth,
+    "The unclamped equal column width should grow with the sidebar hidden",
+  );
+  await browser.click(testId("equal-column-widths"));
+  await browser.waitFor(
+    `[...document.querySelectorAll('.chat-pane')].every(pane => Math.abs(pane.getBoundingClientRect().width - ${expectedHiddenWidth}) <= 1)`,
+    "The collapsed-sidebar action should equalize columns using the wider workspace",
+  );
+  await browser.click('[aria-label="Show sidebar"]');
+  await browser.waitFor(
+    `document.querySelector('.sidebar') && document.querySelector('.panels-area').clientWidth === ${visibleSidebarArea}`,
+    "Showing the sidebar should restore the narrower workspace",
+  );
+  await browser.click(testId("equal-column-widths"));
+  await browser.waitFor(
+    `[...document.querySelectorAll('.chat-pane')].every(pane => Math.abs(pane.getBoundingClientRect().width - ${expectedEqualWidth}) <= 1)`,
+    "Equal widths should account for the visible sidebar after reopening it",
   );
   const equalWidths = await browser.evaluate<number[]>(
     `[...document.querySelectorAll('.chat-pane')].map(pane => pane.getBoundingClientRect().width)`,
@@ -2159,7 +2199,7 @@ try {
     "Equalizing many chats should preserve the readable minimum column width",
   );
   console.log(
-    "✓ Equal widths shares workspace space, preserves chats and drafts, and survives reload",
+    "✓ Equal widths stays accessible with either sidebar layout, shares available space, and preserves chats and drafts",
   );
 
   bootstrap.capabilities = undefined;

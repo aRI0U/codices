@@ -417,6 +417,20 @@ export default function App() {
     );
     setPanels((current) => current.map((panel) => ({ ...panel, width })));
   };
+  const equalWidthsButton = (
+    <button
+      type="button"
+      className={sidebar ? "equal-widths-button" : "icon-button"}
+      data-testid="equal-column-widths"
+      aria-label="Equal column widths"
+      title="Resize open chats to equal widths"
+      disabled={panels.length < 2}
+      onClick={equalizeWidths}
+    >
+      <Columns3 size={13} />
+      {sidebar && "Equal widths"}
+    </button>
+  );
   return (
     <div className="app-shell">
       {sidebar && (
@@ -474,17 +488,7 @@ export default function App() {
                 <ChartNoAxesCombined size={13} /> Billing
               </button>
             )}
-            <button
-              type="button"
-              className="equal-widths-button"
-              data-testid="equal-column-widths"
-              aria-label="Equal column widths"
-              title="Resize open chats to equal widths"
-              disabled={panels.length < 2}
-              onClick={equalizeWidths}
-            >
-              <Columns3 size={13} /> Equal widths
-            </button>
+            {equalWidthsButton}
           </div>
           <div className="sidebar-footer">
             <span
@@ -540,15 +544,18 @@ export default function App() {
         </aside>
       )}
       {!sidebar && (
-        <button
-          type="button"
-          className="sidebar-reveal icon-button"
-          title="Show sidebar"
-          aria-label="Show sidebar"
-          onClick={() => setSidebar(true)}
-        >
-          <PanelLeftOpen size={15} />
-        </button>
+        <div className="collapsed-sidebar-controls">
+          <button
+            type="button"
+            className="icon-button"
+            title="Show sidebar"
+            aria-label="Show sidebar"
+            onClick={() => setSidebar(true)}
+          >
+            <PanelLeftOpen size={15} />
+          </button>
+          {equalWidthsButton}
+        </div>
       )}
       <main className="main-workspace">
         {(error || bootstrap?.connection.error) && (

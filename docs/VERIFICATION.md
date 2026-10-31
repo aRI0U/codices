@@ -146,9 +146,9 @@ panel identity and widths, and invalid targets. Browser checks exercise drag eve
 headers: chats move within folders, folders move as groups, invalid and external drops do nothing,
 drafts and focus stay intact, order survives reload, and number shortcuts use the reordered layout.
 
-The sidebar's Equal widths action is checked on wide and narrow windows: columns share the available
-width, retain a readable minimum, and preserve chat order, focus, and drafts. Equal widths survive a
-reload.
+The Equal widths action is checked on wide and narrow windows, with the sidebar shown or hidden: its
+collapsed icon stays visible, columns use the current available space, retain a readable minimum,
+and preserve chat order, focus, and drafts. Equal widths survive a reload.
 
 ## Inline images
 
