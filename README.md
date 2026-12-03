@@ -85,3 +85,7 @@ deno task test:browser  # Headless Chrome or Chromium with fictional data
 Stop the background service before running development on the same backend port. The browser suite
 uses an isolated profile and fixture server. See [verification](docs/VERIFICATION.md) and
 [architecture](docs/ARCHITECTURE.md).
+
+## License
+
+Codices is released under the [MIT License](LICENSE).
