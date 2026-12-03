@@ -18,7 +18,7 @@ const MIME: Record<string, string> = {
   ".woff2": "font/woff2",
   ".map": "application/json",
 };
-export function createHandler(bridge: Bridge) {
+export function createHandler(bridge: Bridge, shutdown?: AbortSignal) {
   return async (request: Request): Promise<Response> => {
     try {
       validateRequest(request, bridge.config, Deno.env.get("CODICES_DEV") === "1");
@@ -36,7 +36,10 @@ export function createHandler(bridge: Bridge) {
         await bridge.connect();
         return json(bridge.bootstrap());
       }
-      if (request.method === "GET" && path === "/api/events") return events(request, bridge);
+      if (request.method === "GET" && path === "/api/events") {
+        const signal = shutdown ? AbortSignal.any([request.signal, shutdown]) : request.signal;
+        return events(signal, bridge);
+      }
       if (request.method === "GET" && path === "/api/billing") return json(await bridge.billing());
       if (request.method === "GET" && path === "/api/billing/history") {
         return json(await bridge.billingHistory());
@@ -130,7 +133,7 @@ export function createHandler(bridge: Bridge) {
     }
   };
 }
-function events(request: Request, bridge: Bridge): Response {
+function events(signal: AbortSignal, bridge: Bridge): Response {
   const encoder = new TextEncoder();
   let cleanup = () => {};
   const stream = new ReadableStream<Uint8Array>({
@@ -148,7 +151,7 @@ function events(request: Request, bridge: Bridge): Response {
       cleanup = () => {
         clearInterval(heartbeat);
         bridge.listeners.delete(write);
-        request.signal.removeEventListener("abort", abort);
+        signal.removeEventListener("abort", abort);
       };
       const abort = () => {
         cleanup();
@@ -156,11 +159,11 @@ function events(request: Request, bridge: Bridge): Response {
           controller.close();
         } catch { /* closed */ }
       };
-      request.signal.addEventListener("abort", abort, { once: true });
+      signal.addEventListener("abort", abort, { once: true });
       bridge.listeners.add(write);
       write({ type: "connection", ...bridge.status });
       for (const pending of bridge.requests.values()) write({ type: "request", request: pending });
-      if (request.signal.aborted) abort();
+      if (signal.aborted) abort();
     },
     cancel() {
       cleanup();

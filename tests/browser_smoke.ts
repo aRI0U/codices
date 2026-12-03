@@ -236,6 +236,8 @@ const requests = new Map<string, PendingRequest>();
 const received: { path: string; body: Record<string, unknown> }[] = [];
 let createdCount = 0;
 let turnCount = 0;
+let hideHistory = false;
+let rejectNextTurn = false;
 let finishBeforeNextSteer = false;
 let missingImageAvailable = false;
 let streamedImageGate: Promise<void> | undefined;
@@ -338,7 +340,7 @@ const server = Deno.serve(
     }
     if (path === "/api/threads" && request.method === "GET") {
       return json({
-        data: Object.values(threads),
+        data: hideHistory ? [] : Object.values(threads),
         nextCursor: null,
       });
     }
@@ -427,7 +429,8 @@ const server = Deno.serve(
           return json({ turnId: turn.id });
         }
         if (action === "turns") {
-          if (String(body.text).includes("simulate failure")) {
+          if (rejectNextTurn || String(body.text).includes("simulate failure")) {
+            rejectNextTurn = false;
             return json({
               error: "This chat is busy in another Codex client. Try again when it finishes.",
               code: "thread_busy",
@@ -2405,6 +2408,76 @@ try {
     requestAnimationFrame(resolve);
   }, 120))`);
   await browser.screenshot("/tmp/codices-browser-smoke.png");
+
+  const firstPrompt = "Keep this first message available for retry.";
+  const firstChat = `gamma${createdCount + 1}`;
+  const firstChatComposer = JSON.stringify(testId(`composer-${firstChat}`));
+  const firstChatSends = () =>
+    received.filter((entry) => entry.path === `/api/threads/${firstChat}/turns`);
+  hideHistory = true;
+  await browser.evaluate('localStorage.removeItem("codices:panels")');
+  await browser.navigate(`http://127.0.0.1:${server.addr.port}`);
+  await browser.waitFor(visible("No chats yet."), "The first history load should be empty");
+  await browser.click(testId("new-chat-button"));
+  await browser.fill("#new-folder", "/tmp/projects/new-project");
+  await browser.fill("#new-prompt", firstPrompt);
+  hideHistory = false;
+  rejectNextTurn = true;
+  await browser.click(".start-chat-button");
+  await browser.waitFor(
+    `${visible("busy in another Codex client")} && document.querySelector('${
+      testId("thread-entry-alpha")
+    }')`,
+    "The first message error should appear after saved chat history becomes available",
+  );
+  assert.deepEqual(
+    await browser.evaluate(paneOrder),
+    [firstChat],
+    "History arriving after the first launch must preserve the newly opened chat",
+  );
+  assert.equal(firstChatSends().length, 1, "The launcher must automatically try the first message");
+  assert.equal(
+    await browser.evaluate(`document.querySelector(${firstChatComposer}).value`),
+    firstPrompt,
+  );
+  await browser.navigate(`http://127.0.0.1:${server.addr.port}`);
+  await browser.waitFor(
+    `document.querySelector(${firstChatComposer})?.value === ${
+      JSON.stringify(firstPrompt)
+    } && !document.querySelector('${testId(`send-${firstChat}`)}')?.disabled`,
+    "A failed first message should remain in the composer after reloading",
+  );
+  assert.equal(firstChatSends().length, 1, "Reloading a failed first send must wait for a retry");
+  await browser.click(testId(`send-${firstChat}`));
+  await browser.waitFor(
+    `document.querySelector(${firstChatComposer})?.value === "" && ${visible(firstPrompt)}`,
+    "Retry should send the retained message and clear the draft",
+  );
+  assert.deepEqual(firstChatSends().map((entry) => entry.body.text), [firstPrompt, firstPrompt]);
+  console.log(
+    "✓ First-launch history keeps the new chat open and a failed first message remains retryable",
+  );
+
+  const successfulPrompt = "Send this first message from the launcher.";
+  const successfulChat = `gamma${createdCount + 1}`;
+  await browser.click(testId("new-chat-button"));
+  await browser.fill("#new-folder", "/tmp/projects/new-project");
+  await browser.fill("#new-prompt", successfulPrompt);
+  await browser.click(".start-chat-button");
+  await browser.waitFor(
+    `document.querySelector('${testId(`composer-${successfulChat}`)}')?.value === "" && ${
+      visible(successfulPrompt)
+    }`,
+    "A successful first message should appear in the transcript with an empty composer",
+  );
+  assert.deepEqual(
+    received.filter((entry) => entry.path === `/api/threads/${successfulChat}/turns`).map(
+      (entry) => entry.body.text,
+    ),
+    [successfulPrompt],
+  );
+  console.log("✓ A successful first message automatically sends once and clears the draft");
+
   assert.deepEqual(browser.errors, [], "Browser should have no uncaught runtime errors");
   console.log("Browser smoke checks passed. Screenshot: /tmp/codices-browser-smoke.png");
 } finally {

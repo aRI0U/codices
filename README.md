@@ -1,146 +1,87 @@
 # Codices
 
-A local console for parallel Codex conversations. Keep multiple real chats open side by side, each
-with its own folder, model, thinking level, input, and scroll position.
+Codices is a local workspace for running Codex chats side by side. Open saved conversations or start
+new ones, with a separate folder, model, reasoning level, and draft for each chat.
 
-Codices connects to your installed Codex app-server and uses your existing login and history. It
-does not need an API key or upload your chats to a separate service.
+![Codices showing three side-by-side chats in two fictional project folders](docs/images/codices.png)
 
-## Run
+_The screenshot uses fictional projects and conversations._
 
-Requires [Deno 2](https://deno.com/) and a signed-in
-[Codex installation](https://learn.chatgpt.com/docs/codex-cli). Codices also discovers the Codex
-executable bundled with the VS Code extension.
+## Quick start
+
+On macOS or Linux, install Deno 2.8+ and sign in to Codex CLI. Codices can also discover the Codex
+executable bundled with the VS Code extension. [Install Deno](https://deno.com/) ·
+[Install and sign in to Codex](https://learn.chatgpt.com/docs/codex/cli)
+
+Run these commands from the checkout.
 
 ```sh
 deno task build
 deno task start
 ```
 
-Open **http://127.0.0.1:4310**. Existing chats are grouped by their working folder in the narrow
-sidebar; open columns from the same folder stay together under a shared group label. Search or
-browse archived chats, use **+** beside a folder to start another chat there, or the top-left **+**
-to choose a different folder. Each chat keeps its own execution profile.
-
-For development, `deno task dev` starts the API on 4310 and Vite on **4311** with hot reload. Stop
-the production service before starting development on the same API port.
+Open <http://127.0.0.1:4310>. Pick a saved chat in the sidebar, use **+** beside a folder to start a
+chat there, or use the top-left **+** to choose a different folder.
 
 ## What you can do
 
-- Open resizable, adjacent chat columns grouped by folder; scroll each transcript independently.
-- Use dark mode by default or switch to light mode from the sidebar footer. The choice is saved.
-- Open a folder in VS Code from its group’s code button when needed; VS Code stays closed otherwise.
-- Start chats in a folder using the native picker or the built-in folder browser; see Git branch
-  information.
-- Set model and thinking level per chat. Reopening a chat restores its profile.
-- Choose an approval mode per chat. New chats default to **Approve for me**; Ask for approval, Full
-  access, and Read only are also available.
-- Read streaming responses, expandable tool calls, terminal output, and file diffs.
-- Click mentioned HTML files to open them in your default browser, including relative file paths.
-- See plots and image attachments inline; click an image to enlarge it inside Codices.
-- See token totals and Codex-reported billing estimates below each chat; click for a breakdown,
-  account limits, and available credit information.
-- Open **Billing** in the sidebar for token history, daily/weekly charts, credit usage, and USD
-  estimates.
-- Answer approvals and questions inline, or stop a running turn.
-- Send guidance while Codex works to steer its active turn without interrupting it.
-- Drag chat titles to reorder chats within a folder; drag folder names to move whole groups.
-- Find attention states, unread activity, and jump to the latest output without losing your place.
-- Restore open panels, widths, and unsent drafts after a browser reload.
-- Use **Equal widths** near the bottom of the sidebar to size open chat columns evenly. Its icon
-  stays available when the sidebar is hidden and uses the current workspace width.
+- **Work in parallel.** Resize chat columns, scroll each transcript independently, and drag chats or
+  folders to reorder them. Use **Equal widths** to fit the open columns when space allows.
+- **Give each chat its own settings.** Choose the model, reasoning level, and approval mode. New
+  chats default to **Approve for me**, which uses Codex's automatic review with workspace-write
+  sandboxing.
+- **Follow and steer live work.** Read streaming responses, commands, diffs, and inline images.
+  Answer approvals and questions in the chat. Send guidance during a turn or use **Stop** to
+  interrupt it.
+- **Pick up where you left off.** Search saved or archived chats. Codices restores open columns,
+  widths, and unsent drafts after a reload.
+- **Inspect usage.** View token totals and available Codex billing estimates per chat. Open
+  **Billing** for account token history, tracked credits, and estimated costs where supported.
 
-Existing chats open as saved history, without acquiring a writer lock. Codices refreshes visible
-saved conversations. When you send a message, it resumes that conversation in its own runtime. A
-chat actively owned by another Codex client must finish or stop there before it can continue here.
-Another client's live approvals cannot be answered from this app. New chats and conversations
-resumed here have live controls.
+Codices reads saved conversations through your installed Codex app-server. Sending a message in a
+saved chat resumes it, subject to Codex's ownership and permission rules. If another client is
+running that chat, finish or stop its turn there first. Live approvals belong to the client running
+the turn.
 
-Models and effort choices come from your installed runtime. Account and workspace policy still
-apply. A listed model is a catalog entry; a completed turn confirms inference access.
-
-Token counts update from Codex events while a chat runs, with no extra model requests. Saved-chat
-snapshots refresh every 30 seconds. Billing and account reads are cached and shared for a minute;
-browser refresh pauses when the browser tab is hidden. Cost estimates come directly from Codex when
-available and are labeled as estimates. Missing figures appear as unreported, not zero.
-
-The sidebar billing panel shows today, this week, and this month, with daily or weekly breakdowns
-over 7, 30, or 90 days. Token history comes from the account, including activity outside Codices;
-dates retain the service's calendar labels. The panel also shows the current billing period's
-reported spend counter and credit information.
-
-For Business credit billing, Codices records changes to that counter once a minute while its server
-runs, saving the resulting history locally across restarts. **Tracked credits** start with the first
-baseline and reflect the UTC date a change was observed; accounting can arrive late. Initial totals,
-offline gaps, resets, and intervals crossing midnight are never assigned to an invented spending
-date. **Est. USD** converts recorded credits using the USD/credit ratio in a recent native Codex
-billing estimate, with no fixed price assumed. The billing-period header uses the same conversion.
-Choose **Token usage (approximate)** to convert historical tokens at that chat's blended USD rate;
-different historical models and cache usage can change the true cost. **Conversion rate** offers
-optional account-specific overrides saved in this browser. Missing usage stays unreported, and all
-dollar values are estimates rather than invoice charges. These reads use no model tokens.
-
-## Keyboard
+## Keyboard shortcuts
 
 | Shortcut           | Action                                    |
 | ------------------ | ----------------------------------------- |
 | ⌘/Ctrl 1–8         | Focus a column                            |
-| Enter              | Send in the focused column                |
+| Enter              | Send or steer the active turn             |
 | Shift Enter        | Insert a new line                         |
-| ⌘/Ctrl N           | Open new-chat launcher                    |
+| ⌘/Ctrl N           | Open the new-chat launcher                |
 | ⌘/Ctrl W           | Close focused column, preserving the chat |
-| ⌘/Ctrl Shift A / R | Approve / reject its pending approval     |
+| ⌘/Ctrl Shift A / R | Approve or reject a pending approval      |
 
-Chat inputs disable spellcheck, autocorrect, and automatic capitalization. While Codex is working,
-Enter and the Send button steer that turn; Stop remains a separate action. If the turn finishes
-before guidance is accepted, the draft stays available for another send.
+## Local data
 
-Chat options also include Move chat left/right. Reordering preserves column widths and unsent
-drafts, and the order is saved across reloads.
+Codex manages authentication and transcripts in `CODEX_HOME` (normally `~/.codex`). Codices uses
+your existing sign-in through the local app-server. It stores per-chat settings and observed billing
+counters in `.data/` by default. Drafts and layout preferences stay in your browser.
 
-## Local deployment
+The server listens on loopback and can start Codex work using your account. For access from another
+machine, use an authenticated SSH tunnel. See [local deployment](docs/DEPLOYMENT.md).
+
+## Run in the background
 
 ```sh
 deno task build
 deno task service:install
 ```
 
-Installs a user service through macOS launchd or Linux systemd. It starts after login, runs without
-a terminal, and restarts on failure. `deno task service:uninstall` removes only that service. See
-[deployment instructions](docs/DEPLOYMENT.md) for logs, configuration, updates, and an SSH tunnel.
+The optional user service runs through macOS launchd or Linux systemd. Remove it with
+`deno task service:uninstall`. See [local deployment](docs/DEPLOYMENT.md) for settings, updates, and
+logs.
 
-The app deliberately binds to loopback. This service can read your local chat history and start
-Codex work with your account; keep access local or use an authenticated SSH tunnel. Codex enforces
-each thread's sandbox and approval policies.
-
-## Repository
-
-```text
-src/client/       React interface and live transcript state
-src/server/       HTTP API, JSONL Codex bridge, local profile store
-src/shared/       Browser/server contracts
-scripts/          Development, browser verification, service lifecycle
-tests/            Protocol, persistence, security, service, browser checks
-docs/             Architecture, deployment, implementation evidence
-```
-
-Codex owns transcripts and authentication in `CODEX_HOME` (normally `~/.codex`). Codices writes only
-per-thread profiles to `.data/profiles.json`; browser layout, theme, collapsed folders, and drafts
-stay in localStorage. Neither is committed. No authentication tokens are read into the browser or
-copied into this repository.
-
-## Verify
+## Development
 
 ```sh
-deno task verify
-deno task test:browser
+deno task dev           # UI at http://127.0.0.1:4311
+deno task verify        # Format, lint, types, tests, and production build
+deno task test:browser  # Headless Chrome or Chromium with fictional data
 ```
 
-The browser suite uses an isolated headless Chrome profile with deterministic API fixtures. It does
-not send messages to your real chats. See [verification notes](docs/VERIFICATION.md) for the real
-runtime smoke test and known limits.
-
-The integration follows the
-[official Codex app-server protocol](https://learn.chatgpt.com/docs/app-server). The local
-executable's schema is the authority for version-specific fields. See
+Stop the background service before running development on the same backend port. The browser suite
+uses an isolated profile and fixture server. See [verification](docs/VERIFICATION.md) and
 [architecture](docs/ARCHITECTURE.md).

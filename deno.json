@@ -7,7 +7,7 @@
     "react/jsx-runtime": "npm:react@19.2.0/jsx-runtime",
     "@types/react": "npm:@types/react@19.2.2",
     "@types/react-dom": "npm:@types/react-dom@19.2.2",
-    "vite": "npm:vite@7.1.12",
+    "vite": "npm:vite@7.3.8",
     "@vitejs/plugin-react": "npm:@vitejs/plugin-react@5.0.4",
     "lucide-react": "npm:lucide-react@0.548.0",
     "react-markdown": "npm:react-markdown@10.1.0",
@@ -17,7 +17,7 @@
   },
   "tasks": {
     "dev": "deno run -A scripts/dev.ts",
-    "build": "deno run -A npm:vite@7.1.12 build",
+    "build": "deno run -A vite build",
     "start": "deno run -A src/server/main.ts",
     "check": "deno check src/server/main.ts src/client/main.tsx scripts/*.ts tests/*.ts",
     "test": "deno test -A tests/",

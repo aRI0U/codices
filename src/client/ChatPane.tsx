@@ -27,11 +27,18 @@ const labels = {
   external: "Stored",
 };
 
+export type InitialMessage = {
+  text: string;
+  result: Promise<string | null>;
+};
+
 export default function ChatPane({
   id,
   index,
   width,
   detail,
+  initialMessage,
+  onInitialMessageSettled,
   models,
   focused,
   unread,
@@ -48,6 +55,8 @@ export default function ChatPane({
   index: number;
   width: number;
   detail?: ThreadDetail;
+  initialMessage?: InitialMessage;
+  onInitialMessageSettled: (id: string) => void;
   models: Model[];
   home?: string;
   focused: boolean;
@@ -71,8 +80,9 @@ export default function ChatPane({
     moveRight?: () => void;
   };
 }) {
-  const [draft, setDraft] = useState(() => readStorage(`draft:${id}`, ""));
+  const [draft, setDraft] = useState(() => readStorage(`draft:${id}`, initialMessage?.text ?? ""));
   const [sending, setSending] = useState(false);
+  const sendPending = sending || !!initialMessage;
   const [error, setError] = useState("");
   const [permissionNotice, setPermissionNotice] = useState("");
   const [menu, setMenu] = useState(false);
@@ -98,6 +108,19 @@ export default function ChatPane({
   useEffect(() => {
     writeStorage(`draft:${id}`, draft);
   }, [draft, id]);
+  useEffect(() => {
+    if (!initialMessage) return;
+    let active = true;
+    initialMessage.result.then((error) => {
+      if (!active) return;
+      if (error === null) setDraft((current) => current === initialMessage.text ? "" : current);
+      else setError(error);
+      onInitialMessageSettled(id);
+    });
+    return () => {
+      active = false;
+    };
+  }, [id, initialMessage, onInitialMessageSettled]);
   useEffect(() => {
     const timer = setInterval(() => setClock((tick) => tick + 1), 15000);
     return () => clearInterval(timer);
@@ -133,7 +156,7 @@ export default function ChatPane({
     setNewEvents(0);
   };
   const send = async () => {
-    if (!draft.trim() || sending || saving || !detail) return;
+    if (!draft.trim() || sendPending || saving || !detail) return;
     if (running && !activeTurn) {
       setError("The active turn is still loading. Please try again in a moment.");
       onRefresh();
@@ -510,10 +533,10 @@ export default function ChatPane({
               data-testid={`send-${id}`}
               title={running ? "Steer Codex" : "Send message"}
               aria-label={running ? "Steer Codex" : "Send message"}
-              disabled={!draft.trim() || sending || saving || !detail}
+              disabled={!draft.trim() || sendPending || saving || !detail}
               onClick={send}
             >
-              {sending ? <LoaderCircle size={15} className="spin" /> : <ArrowRight size={17} />}
+              {sendPending ? <LoaderCircle size={15} className="spin" /> : <ArrowRight size={17} />}
             </button>
           </div>
         </div>

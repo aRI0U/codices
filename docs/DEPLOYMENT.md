@@ -23,7 +23,8 @@ deno task start
 Open <http://127.0.0.1:4310>. Keep the process running while using the console.
 
 For development, `deno task dev` starts the backend on port 4310 and the Vite UI on
-<http://127.0.0.1:4311>. Both processes stop together when you press Ctrl-C.
+<http://127.0.0.1:4311>. The proxy follows `CODICES_HOST` and `CODICES_PORT` if set. Both processes
+stop together when you press Ctrl-C.
 
 ## Install a persistent local service
 
@@ -39,9 +40,12 @@ at login. On Linux, systemd starts it with the user session. There is no privile
 or change to Codex authentication.
 
 Run `deno run -A scripts/service.ts install --dry-run` to inspect the generated configuration
-without writing or starting a service. The installer records absolute paths to this checkout, Deno,
-and Codex. Keep the checkout in place; reinstall after moving it or replacing the chosen Codex
-executable.
+without writing or starting a service. The installer records absolute paths to this checkout and
+Deno. Codex is discovered at each service start, so editor extension updates can replace its
+executable. An explicitly supplied `CODEX_BIN` is preserved as an absolute path; reinstall if that
+chosen executable moves. Keep the checkout in place and reinstall after moving it. To migrate an
+older service that pinned an automatically discovered executable, rerun the installer with
+`CODEX_BIN` unset.
 
 To update a service after changing source or environment settings:
 
@@ -98,10 +102,9 @@ deno task verify
 deno task test:browser
 ```
 
-The browser smoke test uses a temporary, isolated Chrome profile and a local mock runtime to
-exercise the UI without modifying existing chats or spending model tokens. A real runtime smoke test
-should also confirm that your own chats appear and can be read. Sending a message uses the actual
-Codex account, execution policies, and selected model.
+The browser smoke test uses a temporary Chrome profile and a local fixture server to exercise the UI
+with fictional chats. `deno task test:runtime` checks model discovery and saved history against a
+running Codices server without sending model requests.
 
 ## Access through an SSH tunnel
 
@@ -114,5 +117,4 @@ ssh -N -L 4310:127.0.0.1:4310 your-host
 Then open `http://127.0.0.1:4310` on that computer. SSH supplies authentication and transport
 encryption; no public listener or separate cloud copy of your chat history is needed.
 
-To verify the actual installation without sending any model requests, run `deno task test:runtime`.
-See [verification notes](VERIFICATION.md) for the optional inference check and recorded results.
+See [verification](VERIFICATION.md) for runtime check options.

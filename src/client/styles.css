@@ -1318,7 +1318,7 @@ summary::-webkit-details-marker {
 .model-fields {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 3px;
   min-height: 22px;
   overflow: hidden;
 }
@@ -1333,7 +1333,7 @@ summary::-webkit-details-marker {
   flex: 1 1 96px;
 }
 .model-fields > .effort-choice {
-  flex: 0 1 94px;
+  flex: 0 1 108px;
 }
 .model-fields > .approval-choice {
   flex: 0 1 117px;

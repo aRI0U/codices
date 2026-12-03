@@ -18,7 +18,7 @@ import type { Bootstrap, ServerEvent, ThreadDetail, ThreadSummary } from "../sha
 import { api, post, readStorage, writeStorage } from "./api.ts";
 import { applyNotification, titleOf } from "./events.ts";
 import { errorText } from "./utils.ts";
-import ChatPane from "./ChatPane.tsx";
+import ChatPane, { type InitialMessage } from "./ChatPane.tsx";
 import Launcher from "./Launcher.tsx";
 import ChatHistory from "./ChatHistory.tsx";
 import BillingHistoryPanel, { invalidateBillingHistory } from "./BillingHistory.tsx";
@@ -40,10 +40,11 @@ function dropEdge(event: DragEvent<HTMLElement>): DropEdge {
 }
 
 export default function App() {
-  const hasSavedLayout = useRef(readStorage<Panel[] | null>("panels", null) !== null);
+  const autoOpenRecent = useRef(readStorage<Panel[] | null>("panels", null) === null);
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [details, setDetails] = useState<Record<string, ThreadDetail>>({});
+  const [initialMessages, setInitialMessages] = useState<Record<string, InitialMessage>>({});
   const [panels, setPanels] = useState<Panel[]>(() =>
     readStorage<Panel[]>("panels", []).filter((p) => p?.id).map((p) => ({
       id: p.id,
@@ -83,7 +84,6 @@ export default function App() {
   const focusRef = useRef(focused);
   focusRef.current = focused;
   const revisions = useRef<Record<string, number>>({});
-  const initialized = useRef(false);
   const listRequest = useRef(0);
   const endDrag = () => {
     dragSource.current = null;
@@ -156,6 +156,7 @@ export default function App() {
     return () => globalThis.removeEventListener("keydown", escape);
   }, [launcher, shortcuts]);
   const openPanel = useCallback((id: string) => {
+    autoOpenRecent.current = false;
     setPanels((old) => old.some((p) => p.id === id) ? old : [...old, { id, width: 420 }]);
     setFocused(id);
     setUnread((old) => ({ ...old, [id]: 0 }));
@@ -169,6 +170,13 @@ export default function App() {
         }),
       60,
     );
+  }, []);
+  const clearInitialMessage = useCallback((id: string) => {
+    setInitialMessages((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
   }, []);
   const refreshThread = useCallback(async (id: string) => {
     const revision = revisions.current[id] || 0;
@@ -196,12 +204,10 @@ export default function App() {
         next ? [...old, ...result.data.filter((t) => !old.some((o) => o.id === t.id))] : result.data
       );
       setCursor(result.nextCursor);
-      if (!initialized.current && result.data.length && !archived && !search) {
-        initialized.current = true;
-        if (!hasSavedLayout.current) {
-          setPanels(result.data.slice(0, 2).map((t) => ({ id: t.id, width: 420 })));
-          setFocused(result.data[0].id);
-        }
+      if (autoOpenRecent.current && !archived && !search) {
+        autoOpenRecent.current = false;
+        setPanels(result.data.slice(0, 2).map((t) => ({ id: t.id, width: 420 })));
+        setFocused(result.data[0]?.id ?? "");
       }
     } catch (e) {
       if (request === listRequest.current) setListError(errorText(e));
@@ -650,6 +656,8 @@ export default function App() {
                     index={displayed.findIndex((p) => p.id === panel.id)}
                     width={panel.width}
                     detail={details[panel.id]}
+                    initialMessage={initialMessages[panel.id]}
+                    onInitialMessageSettled={clearInitialMessage}
                     models={bootstrap?.models || []}
                     approvalModesEnabled={bootstrap?.capabilities?.approvalModes === true}
                     home={bootstrap?.home}
@@ -774,9 +782,16 @@ export default function App() {
                 refreshThread(thread.id);
                 refreshList();
                 if (prompt.trim()) {
-                  post(`/threads/${thread.id}/turns`, { text: prompt }).catch((e) =>
-                    setError(errorText(e))
-                  );
+                  const key = `draft:${thread.id}`;
+                  writeStorage(key, prompt);
+                  const result = post(`/threads/${thread.id}/turns`, { text: prompt }).then(() => {
+                    if (readStorage(key, "") === prompt) writeStorage(key, "");
+                    return null;
+                  }, errorText);
+                  setInitialMessages((current) => ({
+                    ...current,
+                    [thread.id]: { text: prompt, result },
+                  }));
                 }
               }}
             />

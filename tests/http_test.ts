@@ -136,6 +136,24 @@ Deno.test("SSE listeners are removed when a browser closes its stream", async ()
   }
 });
 
+Deno.test("service shutdown closes SSE streams even while clients are connected", async () => {
+  const { bridge, close } = await harness();
+  const shutdown = new AbortController();
+  const handle = createHandler(bridge, shutdown.signal);
+  try {
+    const response = await handle(new Request("http://127.0.0.1:4310/api/events"));
+    const reader = response.body!.getReader();
+    await reader.read();
+    assert.equal(bridge.listeners.size, 1);
+    shutdown.abort();
+    assert.equal(bridge.listeners.size, 0);
+    assert.equal((await reader.read()).done, true);
+  } finally {
+    shutdown.abort();
+    await close();
+  }
+});
+
 Deno.test("HTTP steering preserves the target turn and surfaces completed-turn conflicts", async () => {
   const { bridge, handle, close } = await harness();
   try {

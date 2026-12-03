@@ -31,7 +31,7 @@ try {
   }).spawn();
   children.push(backend);
   const frontend = new Deno.Command(Deno.execPath(), {
-    args: ["run", "-A", "npm:vite@7.1.12"],
+    args: ["run", "-A", "vite"],
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",

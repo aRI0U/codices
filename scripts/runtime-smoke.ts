@@ -1,5 +1,6 @@
 /** Read-only by default. Optional flags exercise disposable chats; --profiles never runs inference. */
 import assert from "node:assert/strict";
+import { listenAddress, localOrigin } from "../src/server/config.ts";
 import type {
   ApprovalMode,
   BillingHistory,
@@ -11,7 +12,7 @@ import type {
   Turn,
 } from "../src/shared/types.ts";
 
-const base = `http://127.0.0.1:${Deno.env.get("CODICES_PORT") ?? "4310"}`;
+const base = localOrigin(listenAddress());
 async function api<T>(path: string, body?: unknown, method: "POST" | "PATCH" = "POST"): Promise<T> {
   const response = await fetch(base + "/api" + path, {
     ...(body === undefined ? {} : {

@@ -21,6 +21,7 @@ export async function findCodex(): Promise<string> {
     } catch { /* next */ }
   }
   const home = Deno.env.get("HOME") ?? "";
+  const versionOrder = new Intl.Collator("en", { numeric: true });
   for (
     const extensions of [".vscode/extensions", ".vscode-insiders/extensions", ".cursor/extensions"]
   ) {
@@ -29,7 +30,7 @@ export async function findCodex(): Promise<string> {
       for await (const entry of Deno.readDir(join(home, extensions))) {
         if (entry.isDirectory && entry.name.startsWith("openai.chatgpt-")) entries.push(entry.name);
       }
-      entries.sort().reverse();
+      entries.sort((left, right) => versionOrder.compare(right, left));
       for (const entry of entries) {
         const arch = Deno.build.arch === "aarch64" ? "aarch64" : "x86_64";
         const platform = Deno.build.os === "darwin" ? "macos" : "linux";
@@ -45,7 +46,7 @@ export async function findCodex(): Promise<string> {
   );
 }
 
-export async function loadConfig(): Promise<Config> {
+export function listenAddress(): Pick<Config, "host" | "port"> {
   const host = Deno.env.get("CODICES_HOST") ?? "127.0.0.1";
   if (!["127.0.0.1", "::1", "localhost"].includes(host)) {
     throw new Error(
@@ -54,11 +55,19 @@ export async function loadConfig(): Promise<Config> {
   }
   const port = Number(Deno.env.get("CODICES_PORT") ?? "4310");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid CODICES_PORT");
+  return { host, port };
+}
+
+export function localOrigin({ host, port }: Pick<Config, "host" | "port">): string {
+  return `http://${host === "::1" ? "[::1]" : host}:${port}`;
+}
+
+export async function loadConfig(): Promise<Config> {
+  const address = listenAddress();
   const home = Deno.env.get("HOME") ?? Deno.cwd();
   const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
   return {
-    host,
-    port,
+    ...address,
     home,
     root,
     dataDir: Deno.env.get("CODICES_DATA_DIR") ?? join(root, ".data"),

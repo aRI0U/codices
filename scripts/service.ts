@@ -134,15 +134,19 @@ async function main() {
   if (!await exists(codex)) {
     throw new Error("CODEX_BIN must point to an installed Codex executable.");
   }
+  // Keep relative PATH entries usable when the service runs from the checkout.
+  const searchPath = (Deno.env.get("PATH") ?? "/usr/bin:/bin").split(":")
+    .map((directory) => resolve(directory)).join(":");
   const environment: Record<string, string> = {
-    PATH: [dirname(Deno.execPath()), dirname(codex), Deno.env.get("PATH") ?? "/usr/bin:/bin"].join(
-      ":",
-    ),
-    CODEX_BIN: codex,
+    PATH: searchPath,
+    HOME: home,
     CODICES_HOST: "127.0.0.1",
     CODICES_PORT: Deno.env.get("CODICES_PORT") ?? "4310",
     CODICES_DATA_DIR: resolve(Deno.env.get("CODICES_DATA_DIR") ?? join(root, ".data")),
   };
+  // Discover Codex at each service start; editor extension paths change on upgrades.
+  // Preserve a pin only when the user explicitly selected it.
+  if (Deno.env.get("CODEX_BIN")) environment.CODEX_BIN = codex;
   if (Deno.env.get("CODEX_HOME")) environment.CODEX_HOME = Deno.env.get("CODEX_HOME")!;
   const logs = mac
     ? join(home, "Library", "Logs", "Codices")
