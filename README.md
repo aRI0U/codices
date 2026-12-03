@@ -35,6 +35,9 @@ chat there, or use the top-left **+** to choose a different folder.
   interrupt it.
 - **Pick up where you left off.** Search saved or archived chats. Codices restores open columns,
   widths, and unsent drafts after a reload.
+- **Open a project in VS Code.** Click the code button beside its folder.
+- **Switch between light and dark modes.** Use the theme button at the bottom of the sidebar.
+  Codices remembers your choice.
 - **Inspect usage.** View token totals and available Codex billing estimates per chat. Open
   **Billing** for account token history, tracked credits, and estimated costs where supported.
 
