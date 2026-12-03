@@ -1098,7 +1098,7 @@ try {
   );
   assert.equal(billingHistoryRequests, 3, "Refresh and retry should each request fresh history");
   await browser.evaluate(
-    `document.querySelector('[aria-label="Refresh billing history"]').focus()`,
+    `document.querySelector('[aria-label="Close billing history"]').focus()`,
   );
   await browser.send("Input.dispatchKeyEvent", {
     type: "keyDown",
@@ -1115,11 +1115,17 @@ try {
     modifiers: 8,
   });
   assert.equal(
-    await browser.evaluate(
-      `document.querySelector('[data-testid="billing-history"]').contains(document.activeElement)`,
-    ),
-    true,
-    "The native modal should keep keyboard navigation inside billing history",
+    await browser.evaluate(`document.activeElement?.getAttribute('aria-label')`),
+    "Refresh billing history",
+    "Shift+Tab should move focus from Close to Refresh inside billing history",
+  );
+  assert.equal(
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="open-billing"]').focus();
+      return document.activeElement?.getAttribute('aria-label');
+    })()`),
+    "Refresh billing history",
+    "The open modal should prevent background controls from taking focus",
   );
   await browser.send("Input.dispatchKeyEvent", {
     type: "keyDown",
