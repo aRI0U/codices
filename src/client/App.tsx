@@ -378,15 +378,28 @@ export default function App() {
         e.preventDefault();
         closePanel(focusRef.current);
       } else if (e.shiftKey && ["a", "r"].includes(e.key.toLowerCase())) {
-        const request = detailsRef.current[focusRef.current]?.requests[0];
-        if (request && !request.method.includes("requestUserInput")) {
-          e.preventDefault();
-          document.querySelector<HTMLButtonElement>(
-            `[data-testid="request-${
-              e.key.toLowerCase() === "a" ? "accept" : "decline"
-            }-${request.id}"]`,
-          )?.click();
-        }
+        if (
+          e.defaultPrevented || e.repeat || e.isComposing || document.hidden ||
+          document.querySelector('[role="dialog"][aria-modal="true"]')
+        ) return;
+        const active = document.activeElement;
+        if (
+          active instanceof HTMLElement &&
+          (active.isContentEditable || active.matches('input, textarea, select, [role="textbox"]'))
+        ) return;
+        const paneId = focusRef.current;
+        const request = detailsRef.current[paneId]?.requests[0];
+        if (!request) return;
+        const action = e.key.toLowerCase() === "a" ? "accept" : "decline";
+        const button = document.getElementById(`pane-${paneId}`)?.querySelector<HTMLButtonElement>(
+          `[data-testid="request-${action}-${CSS.escape(request.id)}"]`,
+        );
+        if (!button || button.disabled) return;
+        const { left, top, width, height } = button.getBoundingClientRect();
+        // A control can be mounted but clipped by the pane scroller or covered by an overlay.
+        if (!button.contains(document.elementFromPoint(left + width / 2, top + height / 2))) return;
+        e.preventDefault();
+        button.click();
       }
     };
     globalThis.addEventListener("keydown", handler);
@@ -660,7 +673,6 @@ export default function App() {
                     onInitialMessageSettled={clearInitialMessage}
                     models={bootstrap?.models || []}
                     approvalModesEnabled={bootstrap?.capabilities?.approvalModes === true}
-                    home={bootstrap?.home}
                     focused={focused === panel.id}
                     unread={unread[panel.id] || 0}
                     reorder={{

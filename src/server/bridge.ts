@@ -98,6 +98,7 @@ export class Bridge {
   managed = new Set<string>();
   listeners = new Set<(event: ServerEvent) => void>();
   #starting: Promise<void> | null = null;
+  #profilesLoaded = false;
   #locks = new Set<string>();
   #threadPaths = new Map<string, string>();
   #tokenUsage = new Map<string, ThreadTokenUsage>();
@@ -153,9 +154,8 @@ export class Bridge {
     };
   }
 
-  async initialize() {
-    await this.store.load();
-    await this.connect();
+  initialize() {
+    return this.connect();
   }
   connect(): Promise<void> {
     if (this.#starting) return this.#starting;
@@ -169,6 +169,10 @@ export class Bridge {
     this.status = { status: "connecting" };
     this.emit({ type: "connection", ...this.status });
     try {
+      if (!this.#profilesLoaded) {
+        await this.store.load();
+        this.#profilesLoaded = true;
+      }
       await this.rpc.close();
       const info = await this.rpc.start(this.config.codexBin);
       const [models, account] = await Promise.all([
@@ -202,10 +206,15 @@ export class Bridge {
     }
   }
   bootstrap(): Bootstrap {
+    const workspaceId = this.account?.workspaceRouting?.chatgptAccountId;
     return {
       connection: this.status,
       models: this.models,
-      account: this.account,
+      account: this.account && {
+        type: this.account.type,
+        planType: this.account.planType,
+        ...(workspaceId ? { workspaceRouting: { chatgptAccountId: workspaceId } } : {}),
+      },
       home: this.config.home,
       capabilities: { approvalModes: true, billingHistory: true },
     };
@@ -370,7 +379,11 @@ export class Bridge {
         }
       }
     }
-    this.emit({ type: "notification", method: message.method, params });
+    this.emit({
+      type: "notification",
+      method: message.method,
+      params: message.method === "account/updated" ? {} : params,
+    });
   }
 
   async list(search: URLSearchParams) {
@@ -789,10 +802,9 @@ export class Bridge {
       }
       // Keep the saved profile and future runtime settings aligned if an active
       // turn rejects the reviewer change after the thread update succeeded.
-      if (previousSettings) {
-        await this.rpc.call("thread/settings/update", { threadId: thread.id, ...previousSettings });
-        this.#permissionSettings.set(thread.id, previousSettings);
-      }
+      if (!previousSettings) return "next-turn";
+      await this.rpc.call("thread/settings/update", { threadId: thread.id, ...previousSettings });
+      this.#permissionSettings.set(thread.id, previousSettings);
       throw error;
     }
   }
@@ -836,12 +848,23 @@ export class Bridge {
         threadId: id,
         includeTurns: false,
       });
+      const stored = this.store.get(id);
       const previous = this.profile(thread);
       const profile = this.validateProfile(body, previous);
-      let permissionUpdate = profile.approvalMode !== previous.approvalMode && profile.approvalMode
-        ? await this.#applyApprovalMode(thread, previous.approvalMode, profile.approvalMode)
-        : undefined;
+      let permissionUpdate: "applied" | "next-turn" | undefined;
       await this.store.set(id, profile);
+      if (profile.approvalMode !== previous.approvalMode && profile.approvalMode) {
+        try {
+          permissionUpdate = await this.#applyApprovalMode(
+            thread,
+            previous.approvalMode,
+            profile.approvalMode,
+          );
+        } catch (error) {
+          await this.store.set(id, stored);
+          throw error;
+        }
+      }
       if (permissionUpdate === "next-turn") {
         this.#pendingPermissions.set(id, {
           requiresStart: !this.managed.has(id) || this.#threadSettingsSupported !== true,
@@ -982,7 +1005,12 @@ export class Bridge {
           this.managed.has(id) ? "active_turn" : "owned_elsewhere",
         );
       }
-      const profile = this.validateProfile(body, this.profile(thread));
+      // Older clients echo their last profile. Change approval modes only through settings.
+      const profile = this.validateProfile(
+        { model: body.model, effort: body.effort },
+        this.profile(thread),
+      );
+      await this.store.set(id, profile);
       await this.#ensureManaged(id, profile, thread.cwd);
       const preset = profile.approvalMode ? approvalPreset(profile.approvalMode, thread.cwd) : null;
       const result = await this.rpc.call<{ turn: Turn }>("turn/start", {
@@ -1002,7 +1030,6 @@ export class Bridge {
         this.#activeTurns.set(id, result.turn.id);
       }
       this.#pendingPermissions.delete(id);
-      await this.store.set(id, profile);
       this.emit({ type: "threadsChanged" });
       return result;
     });

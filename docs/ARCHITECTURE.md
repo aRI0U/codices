@@ -77,6 +77,10 @@ sends no CORS opt-in. Browser content uses a same-origin CSP, no framing, no raw
 no arbitrary filesystem HTTP endpoint. The folder browser lists directories and Git metadata only;
 the static server serves the production bundle with canonical-path checks.
 
+The service relies on a trusted single-user machine. Local processes that can connect to the
+loopback port have access to the console. The Vite development server limits file serving to the
+frontend source, public assets, and dependencies.
+
 Codices uses no shell interpolation for user folder paths or runtime commands. Codex's own policy
 system handles execution permissions. New threads default to workspace-write with on-request
 approvals routed to `auto_review`. The per-chat selector also provides manual review, full access,
@@ -92,7 +96,8 @@ apply explicit runtime policies for a selected preset. Managed chats also use
 `turn/settings/update`. Sandbox changes during a turn and unsupported live updates show a next-turn
 notice that survives browser reloads. Policy rejections remain errors and do not save a false
 selection. Approval cards are never automatically accepted by Codices; automatic review stays within
-the Codex runtime.
+the Codex runtime. A send uses the current saved approval mode even if its browser tab has an older
+copy of the profile.
 
 The bootstrap response advertises approval-mode support so a newer frontend does not display those
 controls while an older backend is still running during an update.
@@ -143,7 +148,8 @@ thread ID, item ID, and image index; it never accepts a filesystem path from the
 history and live item events populate a bounded reference cache without resuming conversations. The
 reader accepts local image files or embedded image data, checks their format and size, and serves at
 most 32 MiB. SVG responses use a sandboxed content policy so opening an image document cannot
-execute scripts. Remote images remain external links.
+execute scripts. Automatic local previews of Markdown and tool-result references stay inside the
+canonical chat workspace. Remote images remain external links.
 
 ## Token usage and billing
 

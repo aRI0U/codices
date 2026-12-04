@@ -51,6 +51,15 @@ Deno.test("bare HTML mentions preserve punctuation and never split remote URLs i
   ]);
 });
 
+Deno.test("transcript text keeps long unbroken words and still links following HTML references", () => {
+  const prose = "annotation".repeat(16_384);
+  assert.deepEqual(splitHtmlReferences(`${prose} (reports/notes.htm:4#summary).`), [
+    { text: `${prose} (` },
+    { text: "reports/notes.htm:4#summary", reference: "reports/notes.htm:4#summary" },
+    { text: ")." },
+  ]);
+});
+
 Deno.test("Markdown links local prose and inline code while preserving code blocks and existing links", () => {
   const existing: MarkdownNode = {
     type: "link",

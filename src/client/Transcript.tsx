@@ -62,7 +62,7 @@ function AttachmentImages({ threadId, itemId, images, onEnlarge }: ImageContext 
   return (
     <>
       {images.map((image, index) =>
-        image.kind !== "attachment" ? null : remoteImage(image.source)
+        image.kind === "markdown" ? null : remoteImage(image.source)
           ? (
             <a
               key={`${index}:${image.source}`}
@@ -547,11 +547,23 @@ const ItemView = memo(
 
 interface Question {
   id: string;
-  header?: string;
   question: string;
   isSecret?: boolean;
   options?: { label: string; description?: string }[];
 }
+
+function authorizationUrl(value: unknown): URL | null {
+  if (typeof value !== "string" || value.includes("\\")) return null;
+  const authority = /^https?:\/\/([^/?#\s]+)/i.exec(value)?.[1];
+  if (!authority || authority.includes("@")) return null;
+  try {
+    const url = new URL(value);
+    return url.hostname && !url.username && !url.password ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 export function RequestCard(
   { request, onResolved }: { request: PendingRequest; onResolved: () => void },
 ) {
@@ -565,14 +577,21 @@ export function RequestCard(
   );
   const [custom, setCustom] = useState<Record<string, boolean>>({});
   const input = request.method.includes("requestUserInput");
+  const permission = request.method === "item/permissions/requestApproval";
+  const elicitation = request.method === "mcpServer/elicitation/request";
+  const urlElicitation = elicitation && request.params.mode === "url";
+  const authorization = urlElicitation ? authorizationUrl(request.params.url) : null;
+  const permissions = request.params.permissions;
+  const validPermissions = permissions !== null && typeof permissions === "object" &&
+    !Array.isArray(permissions);
   const supported = [
     "item/commandExecution/requestApproval",
     "item/fileChange/requestApproval",
     "item/permissions/requestApproval",
     "mcpServer/elicitation/request",
   ].includes(request.method);
-  const canAccept = supported &&
-    !(request.method === "mcpServer/elicitation/request" && request.params.mode !== "url");
+  const canAccept = supported && (!elicitation || authorization !== null) &&
+    (!permission || validPermissions);
   const network = request.params.networkApprovalContext as
     | { host?: string; protocol?: string }
     | undefined;
@@ -607,6 +626,8 @@ export function RequestCard(
         <strong>
           {input
             ? "A quick question"
+            : permission
+            ? "Allow additional permissions?"
             : network
             ? "Allow network access?"
             : file
@@ -678,6 +699,12 @@ export function RequestCard(
                 Write access: <code>{String(request.params.grantRoot)}</code>
               </p>
             )}
+            {permission && validPermissions && (
+              <>
+                <p>These permissions apply to the rest of this turn.</p>
+                <pre className="request-command">{JSON.stringify(permissions, null, 2)}</pre>
+              </>
+            )}
             <details className="request-details">
               <summary>
                 Request details<ChevronRight size={11} />
@@ -692,13 +719,15 @@ export function RequestCard(
           turn safely.
         </p>
       )}
-      {request.method === "mcpServer/elicitation/request" && request.params.mode === "url" &&
-        typeof request.params.url === "string" && /^https?:/.test(request.params.url) && (
+      {authorization && (
         <p>
-          <a href={request.params.url} target="_blank" rel="noreferrer">
-            Open requested authorization page ↗
+          <a href={authorization.href} target="_blank" rel="noreferrer">
+            Open authorization page on {authorization.origin} ↗
           </a>
         </p>
+      )}
+      {urlElicitation && !authorization && (
+        <p>This request does not provide a valid authorization URL.</p>
       )}
       {error && <div className="inline-error" role="alert">{error}</div>}
       <div className="request-actions">
@@ -735,7 +764,7 @@ export function RequestCard(
                   onClick={() => respond("accept")}
                 >
                   {busy ? <LoaderCircle size={12} className="spin" /> : <Check size={13} />}{" "}
-                  Approve once
+                  {permission ? "Approve for this turn" : "Approve once"}
                 </button>
               )}
             </>

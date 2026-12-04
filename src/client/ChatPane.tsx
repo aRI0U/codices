@@ -58,7 +58,6 @@ export default function ChatPane({
   initialMessage?: InitialMessage;
   onInitialMessageSettled: (id: string) => void;
   models: Model[];
-  home?: string;
   focused: boolean;
   unread: number;
   onFocus: () => void;
@@ -144,7 +143,7 @@ export default function ChatPane({
       });
     } else if (atBottom.current) {
       requestAnimationFrame(() => {
-        scroll.scrollTop = scroll.scrollHeight;
+        if (atBottom.current) scroll.scrollTop = scroll.scrollHeight;
       });
     } else if (prevItems.current !== eventKey) setNewEvents((n) => n + 1);
     prevItems.current = eventKey;
@@ -184,6 +183,11 @@ export default function ChatPane({
   };
   const updateProfile = async (profile: ChatProfile) => {
     if (!detail) return;
+    const previous = detail.profile;
+    const patch: Partial<ChatProfile> = {};
+    if (profile.model !== previous.model) patch.model = profile.model;
+    if (profile.effort !== previous.effort) patch.effort = profile.effort;
+    if (profile.approvalMode !== previous.approvalMode) patch.approvalMode = profile.approvalMode;
     setSaving(true);
     setError("");
     try {
@@ -192,10 +196,10 @@ export default function ChatPane({
         permissionUpdate?: "applied" | "next-turn";
       }>(`/threads/${id}/profile`, {
         method: "PATCH",
-        body: JSON.stringify(profile),
+        body: JSON.stringify(patch),
       });
       onProfile(result.profile, result.permissionUpdate);
-      if (profile.approvalMode !== detail.profile.approvalMode) {
+      if (patch.approvalMode !== undefined) {
         setPermissionNotice(
           result.permissionUpdate === "next-turn" ? "Approval mode applies to the next turn." : "",
         );
@@ -382,7 +386,7 @@ export default function ChatPane({
             if (atBottom.current) {
               requestAnimationFrame(() => {
                 const scroll = scrollRef.current;
-                if (scroll) scroll.scrollTop = scroll.scrollHeight;
+                if (scroll && atBottom.current) scroll.scrollTop = scroll.scrollHeight;
               });
             }
           }}

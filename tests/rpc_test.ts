@@ -18,6 +18,7 @@ const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 async function runtime() {
   const directory = await Deno.makeTempDir({ prefix: "codices-rpc-test-" });
   const source = join(directory, "mock.ts");
+  const stopped = join(directory, "stopped");
   await Deno.writeTextFile(
     source,
     `
@@ -35,6 +36,18 @@ for await (const chunk of Deno.stdin.readable.pipeThrough(new TextDecoderStream(
     else if (message.method === "failure") send({id:message.id,error:{code:409,message:"Thread is busy",data:{threadId:"busy"}}});
     else if (message.method === "notify") { send({method:"turn/started",params:{threadId:"alpha"}}); send({id:message.id,result:{ok:true}}); }
     else if (message.method === "request") { send({id:"approve-1",method:"item/commandExecution/requestApproval",params:{threadId:"alpha",command:"test"}}); send({id:message.id,result:{ok:true}}); }
+    else if (message.method === "notify-twice") {
+      const batch = ["first", "second"].map((method) => JSON.stringify({method}) + "\\n").join("");
+      Deno.stdout.writeSync(encoder.encode(batch));
+    }
+    else if (message.method === "wait-to-stop") {
+      setInterval(() => {}, 1000);
+      Deno.addSignalListener("SIGTERM", () => setTimeout(() => {
+        Deno.writeTextFileSync(${JSON.stringify(stopped)}, "stopped");
+        Deno.exit(0);
+      }, 100));
+      send({method:"mock/connectionError"});
+    }
     else if (message.method === "exit") Deno.exit(7);
     else if (message.method === "never") { /* intentionally unanswered */ }
     else if (message.method === "fragment") {
@@ -57,6 +70,8 @@ for await (const chunk of Deno.stdin.readable.pipeThrough(new TextDecoderStream(
   await rpc.start(binary);
   return {
     rpc,
+    binary,
+    stopped,
     async close() {
       await rpc.close();
       await Deno.remove(directory, { recursive: true });
@@ -112,6 +127,42 @@ Deno.test("RPC timeout is recoverable and process exit rejects pending calls", a
     await Promise.all([pending, exit]);
     assert(!rpc.connected, "Exited runtime must be disconnected");
     await rejects(rpc.call("echo"), /disconnected/);
+  } finally {
+    await close();
+  }
+});
+
+Deno.test("RPC restart waits for a failed runtime to exit before accepting replacement replies", async () => {
+  const { rpc, binary, stopped, close } = await runtime();
+  try {
+    const exits: string[] = [];
+    rpc.onExit = (error) => exits.push(error.message);
+    rpc.onMessage = (message) => {
+      if (message.method === "mock/connectionError") throw new Error("Fixture transport failure");
+    };
+    await rejects(rpc.call("wait-to-stop"), /Fixture transport failure/);
+    const started = await rpc.start(binary);
+    assert(started.userAgent === "test-runtime", "The replacement runtime should initialize");
+    assert(await Deno.readTextFile(stopped) === "stopped", "The previous child must be reaped");
+    const echoed = await rpc.call<{ value: string }>("echo", { value: "replacement" });
+    assert(echoed.value === "replacement", "The replacement runtime should stay connected");
+    assert(exits.length === 1, "The old runtime's exit must not fail the replacement");
+  } finally {
+    await close();
+  }
+});
+
+Deno.test("RPC stops forwarding a child's buffered notifications once it disconnects", async () => {
+  const { rpc, close } = await runtime();
+  try {
+    const messages: string[] = [];
+    rpc.onMessage = ({ method }) => {
+      if (method) messages.push(method);
+      if (method === "first") void rpc.close();
+    };
+    await rejects(rpc.call("notify-twice"), /shutting down/);
+    await rpc.close();
+    assert(messages.join(",") === "first", "Ignore notifications buffered by the closing child");
   } finally {
     await close();
   }

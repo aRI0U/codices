@@ -39,6 +39,14 @@ Deno.test("mutating requests require JSON and unsupported methods stay unavailab
     () => validateRequest(request({ method: "POST", body: "{}" }), config),
     /application\/json/,
   );
+  assert.throws(
+    () =>
+      validateRequest(
+        request({ method: "POST", headers: { "content-type": "application/jsonl" } }),
+        config,
+      ),
+    /application\/json/,
+  );
   assert.throws(() => validateRequest(request({ method: "DELETE" }), config), /Method not allowed/);
   validateRequest(
     request({

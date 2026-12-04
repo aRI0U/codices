@@ -32,12 +32,13 @@ export interface HtmlTextPart {
 /** Bare paths cannot contain spaces; inline code and Markdown links cover those paths explicitly. */
 export function splitHtmlReferences(text: string): HtmlTextPart[] {
   const parts: HtmlTextPart[] = [];
+  // Consume each token without a link in one match so the search cannot restart at every character.
   const pattern =
-    /[^\s<>"'`()[\]{}]+?\.html?(?=$|[\s.,;:!?()[\]{}<>#])(?::\d+(?::\d+)?)?(?:[?#][^\s<>"'`()[\]{}.,;!]*)?/giu;
+    /([^\s<>"'`()[\]{}]+?\.html?(?=$|[\s.,;:!?()[\]{}<>#])(?::\d+(?::\d+)?)?(?:[?#][^\s<>"'`()[\]{}.,;!]*)?)|[^\s<>"'`()[\]{}]+/giu;
   let position = 0;
   for (const match of text.matchAll(pattern)) {
-    const reference = match[0];
-    if (!isLocalHtmlReference(reference)) continue;
+    const reference = match[1];
+    if (!reference || !isLocalHtmlReference(reference)) continue;
     const start = match.index!;
     if (start > position) parts.push({ text: text.slice(position, start) });
     parts.push({ text: reference, reference });

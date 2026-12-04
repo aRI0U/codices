@@ -201,6 +201,26 @@ Deno.test("legacy profiles inherit existing runtime permissions while explicit m
   }
 });
 
+Deno.test("sending with an outdated profile preserves the most recently saved approval mode", async () => {
+  const f = await fixture();
+  try {
+    const outdated = profile("full");
+    await f.bridge.store.set("thread-a", outdated);
+    await f.bridge.setProfile("thread-a", { approvalMode: "read-only" });
+    await f.bridge.turn("thread-a", { text: "Review this project.", ...outdated });
+    const readOnly = approvalPreset("read-only", f.directory);
+    const resume = f.rpc.calls.find((call) => call.method === "thread/resume")!;
+    const turn = f.rpc.calls.find((call) => call.method === "turn/start")!;
+    assert.equal(resume.params.sandbox, readOnly.sandbox);
+    assert.equal(turn.params.approvalPolicy, readOnly.approvalPolicy);
+    assert.equal(turn.params.approvalsReviewer, readOnly.approvalsReviewer);
+    assert.deepEqual(turn.params.sandboxPolicy, readOnly.sandboxPolicy);
+    assert.deepEqual(f.bridge.store.get("thread-a"), profile("read-only"));
+  } finally {
+    await f.close();
+  }
+});
+
 Deno.test("an idle managed chat applies mode changes immediately without reading history", async () => {
   const f = await fixture();
   try {
@@ -275,6 +295,26 @@ Deno.test("active sandbox changes and externally owned chat changes are saved fo
     const full = await f.bridge.setProfile("thread-a", { approvalMode: "full" });
     assert.equal(full.permissionUpdate, "next-turn");
     assert.equal(f.bridge.store.get("thread-a")?.approvalMode, "full");
+  } finally {
+    await f.close();
+  }
+});
+
+Deno.test("profile storage failures prevent live settings updates and turn start", async () => {
+  const f = await fixture();
+  try {
+    f.bridge.managed.add("thread-a");
+    f.bridge.store.set = () => Promise.reject(new Error("Profile storage unavailable"));
+    await assert.rejects(
+      () => f.bridge.setProfile("thread-a", { approvalMode: "full" }),
+      /Profile storage unavailable/,
+    );
+    f.bridge.managed.delete("thread-a");
+    await assert.rejects(
+      () => f.bridge.turn("thread-a", { text: "Send fixture message" }),
+      /Profile storage unavailable/,
+    );
+    assert.deepEqual(f.rpc.calls.map((call) => call.method), ["thread/read", "thread/read"]);
   } finally {
     await f.close();
   }

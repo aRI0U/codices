@@ -18,6 +18,8 @@ const MIME: Record<string, string> = {
   ".woff2": "font/woff2",
   ".map": "application/json",
 };
+// Match the JSONL transport budget so a single live attachment can still fit.
+const EVENT_BUFFER_BYTES = 64 * 1024 * 1024;
 export function createHandler(bridge: Bridge, shutdown?: AbortSignal) {
   return async (request: Request): Promise<Response> => {
     try {
@@ -90,7 +92,7 @@ export function createHandler(bridge: Bridge, shutdown?: AbortSignal) {
             image.source,
             image.cwd,
             bridge.config.home,
-            image.kind === "markdown",
+            image.kind,
           );
           return imageResponse(loaded, request.method === "HEAD");
         }
@@ -138,15 +140,21 @@ function events(signal: AbortSignal, bridge: Bridge): Response {
   let cleanup = () => {};
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
+      const enqueue = (bytes: Uint8Array) => {
+        const remaining = controller.desiredSize;
+        if (remaining === null) return;
+        if (bytes.byteLength > remaining) {
+          cleanup();
+          controller.error(new Error("The event stream fell behind"));
+          return;
+        }
+        controller.enqueue(bytes);
+      };
       const write = (event: ServerEvent) => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
       };
       const heartbeat = setInterval(() => {
-        try {
-          controller.enqueue(encoder.encode(": keepalive\n\n"));
-        } catch {
-          cleanup();
-        }
+        enqueue(encoder.encode(": keepalive\n\n"));
       }, 15000);
       cleanup = () => {
         clearInterval(heartbeat);
@@ -168,7 +176,7 @@ function events(signal: AbortSignal, bridge: Bridge): Response {
     cancel() {
       cleanup();
     },
-  });
+  }, new ByteLengthQueuingStrategy({ highWaterMark: EVENT_BUFFER_BYTES }));
   return new Response(stream, {
     headers: {
       ...SECURITY_HEADERS,

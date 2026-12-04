@@ -40,7 +40,8 @@ export function validateRequest(
   }
   if (
     ["POST", "PATCH"].includes(request.method) &&
-    !request.headers.get("content-type")?.toLowerCase().startsWith("application/json")
+    request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !==
+      "application/json"
   ) {
     throw new HttpError(415, "Use application/json for this request");
   }

@@ -63,8 +63,9 @@ Codex manages authentication and transcripts in `CODEX_HOME` (normally `~/.codex
 your existing sign-in through the local app-server. It stores per-chat settings and observed billing
 counters in `.data/` by default. Drafts and layout preferences stay in your browser.
 
-The server listens on loopback and can start Codex work using your account. For access from another
-machine, use an authenticated SSH tunnel. See [local deployment](docs/DEPLOYMENT.md).
+Run Codices on a trusted single-user machine. Any local process that can reach the loopback server
+can read your saved chats and start Codex work with your account. For access from another machine,
+use an authenticated SSH tunnel. See [local deployment](docs/DEPLOYMENT.md).
 
 ## Run in the background
 

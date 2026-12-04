@@ -3,6 +3,10 @@
 Codices runs beside your Codex installation. Its server needs access to your local folders and Codex
 history, so deployment is a local service rather than a remote website.
 
+Run it on a trusted single-user machine. Loopback restricts network access, and each user or process
+that can connect locally can use your Codex account through the app. Keep the port local and use the
+SSH forwarding instructions below for remote access.
+
 ## Requirements
 
 - Deno 2.8 or later.
@@ -24,7 +28,8 @@ Open <http://127.0.0.1:4310>. Keep the process running while using the console.
 
 For development, `deno task dev` starts the backend on port 4310 and the Vite UI on
 <http://127.0.0.1:4311>. The proxy follows `CODICES_HOST` and `CODICES_PORT` if set. Both processes
-stop together when you press Ctrl-C.
+stop together when you press Ctrl-C. Keep private state and `CODEX_HOME` outside frontend source and
+asset directories, including `src/client`, `src/shared`, `public`, and `dist`.
 
 ## Install a persistent local service
 
@@ -111,10 +116,11 @@ running Codices server without sending model requests.
 Keep the app bound to loopback on the machine that owns the workspaces. From your other computer:
 
 ```sh
-ssh -N -L 4310:127.0.0.1:4310 your-host
+ssh -N -L 127.0.0.1:4310:127.0.0.1:4310 your-host
 ```
 
 Then open `http://127.0.0.1:4310` on that computer. SSH supplies authentication and transport
-encryption; no public listener or separate cloud copy of your chat history is needed.
+encryption. Local processes on either machine can still connect to the loopback port on that
+machine.
 
 See [verification](VERIFICATION.md) for runtime check options.

@@ -1,8 +1,6 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
 import { ProfileStore } from "../src/server/store.ts";
-
-function assert(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new Error(message);
-}
 
 Deno.test("per-chat profiles persist independently across concurrent updates and restart", async () => {
   const directory = await Deno.makeTempDir({ prefix: "codices-profile-test-" });
@@ -36,6 +34,49 @@ Deno.test("per-chat profiles persist independently across concurrent updates and
       files.length === 1 && files[0] === "profiles.json",
       "Atomic writes must not leave temp files",
     );
+  } finally {
+    await Deno.remove(directory, { recursive: true });
+  }
+});
+
+Deno.test("profile loading accepts legacy preferences and rejects malformed approval state", async () => {
+  const directory = await Deno.makeTempDir({ prefix: "codices-profile-test-" });
+  try {
+    const path = join(directory, "profiles.json");
+    const legacy = { model: null, effort: "medium" };
+    const store = new ProfileStore(directory);
+    await Deno.writeTextFile(path, JSON.stringify({ version: 1, profiles: { legacy } }));
+    await store.load();
+    assert.deepEqual(store.get("legacy"), legacy);
+    assert.equal(store.get("constructor"), undefined);
+
+    for (
+      const profiles of [[], { legacy: null }, { legacy: { ...legacy, approvalMode: "invalid" } }]
+    ) {
+      const contents = JSON.stringify({ version: 1, profiles });
+      await Deno.writeTextFile(path, contents);
+      await assert.rejects(() => store.load(), /Could not load Codices profiles/);
+      assert.equal(await Deno.readTextFile(path), contents);
+    }
+  } finally {
+    await Deno.remove(directory, { recursive: true });
+  }
+});
+
+Deno.test("profile loading rejects oversized files and symbolic links", async () => {
+  const directory = await Deno.makeTempDir({ prefix: "codices-profile-test-" });
+  try {
+    const path = join(directory, "profiles.json");
+    const store = new ProfileStore(directory);
+    await Deno.writeTextFile(path, "");
+    await Deno.truncate(path, 32 * 1024 * 1024);
+    await assert.rejects(() => store.load(), /Could not load Codices profiles/);
+
+    await Deno.remove(path);
+    const otherwiseValid = join(directory, "valid-profiles.json");
+    await Deno.writeTextFile(otherwiseValid, '{"version":1,"profiles":{}}');
+    await Deno.symlink(otherwiseValid, path);
+    await assert.rejects(() => store.load(), /Could not load Codices profiles/);
   } finally {
     await Deno.remove(directory, { recursive: true });
   }

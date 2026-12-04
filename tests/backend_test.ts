@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { Bridge, buildRequestResponse, HttpError } from "../src/server/bridge.ts";
 import type { Config } from "../src/server/config.ts";
 import { CodexRpc, RpcError, type RpcMessage } from "../src/server/rpc.ts";
@@ -16,8 +17,14 @@ type Call = { method: string; params: Record<string, unknown> };
 class FakeRpc extends CodexRpc {
   calls: Call[] = [];
   sent: RpcMessage[] = [];
+  starts = 0;
   handler: (call: Call) => unknown | Promise<unknown> = () => ({});
   sendError: Error | null = null;
+
+  override start(_binary: string) {
+    this.starts++;
+    return Promise.resolve({ userAgent: "test-runtime" });
+  }
 
   override call<T = unknown>(
     method: string,
@@ -135,6 +142,43 @@ function isHttpError(status: number, code?: string) {
     error instanceof HttpError && error.status === status &&
     (code === undefined || error.code === code);
 }
+
+Deno.test("reconnect waits for a successful profile load before starting Codex", async () => {
+  const directory = await Deno.makeTempDir({ prefix: "codices-backend-test-" });
+  const path = join(directory, "profiles.json");
+  const rpc = new FakeRpc();
+  rpc.handler = ({ method }) => method === "model/list" ? { data: models } : { account: null };
+  const bridge = new Bridge({
+    host: "127.0.0.1",
+    port: 4310,
+    home: directory,
+    dataDir: directory,
+    root: directory,
+    codexBin: "/unused-codex-binary",
+  }, rpc);
+  try {
+    const corrupt = "{invalid JSON";
+    await Deno.writeTextFile(path, corrupt);
+    await bridge.initialize();
+    assert.equal(bridge.bootstrap().connection.status, "error");
+    await bridge.connect();
+    assert.equal(bridge.bootstrap().connection.status, "error");
+    assert.equal(rpc.starts, 0);
+    assert.equal(await Deno.readTextFile(path), corrupt);
+
+    const profile = { model: null, effort: null, approvalMode: "read-only" };
+    await Deno.writeTextFile(
+      path,
+      JSON.stringify({ version: 1, profiles: { "thread-a": profile } }),
+    );
+    await bridge.connect();
+    assert.equal(bridge.bootstrap().connection.status, "ready");
+    assert.equal(rpc.starts, 1);
+    assert.deepEqual(bridge.store.get("thread-a"), profile);
+  } finally {
+    await Deno.remove(directory, { recursive: true });
+  }
+});
 
 Deno.test("profile validation uses the selected model's reasoning levels", async () => {
   const f = await fixture();

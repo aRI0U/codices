@@ -5,7 +5,7 @@ import type { TranscriptItem } from "./types.ts";
 export interface TranscriptImage {
   source: string;
   alt: string;
-  kind: "markdown" | "attachment";
+  kind: "markdown" | "attachment" | "toolResult";
 }
 
 interface MarkdownNode {
@@ -67,20 +67,20 @@ export function getItemImages(item: TranscriptItem): TranscriptImage[] {
       }
     });
   };
-  const attachment = (value: unknown) => {
+  const attachment = (value: unknown, kind: "attachment" | "toolResult" = "attachment") => {
     const content = object(value);
     if (!content) return;
     if (content.type === "localImage") {
-      append(content.path, content.alt, "attachment");
+      append(content.path, content.alt, kind);
     } else if (content.type === "image" || content.type === "image_url") {
       const nested = object(content.image_url);
       const source = content.url ?? content.imageUrl ?? content.image_url ?? nested?.url;
-      if (typeof source === "string") append(source, content.alt, "attachment");
+      if (typeof source === "string") append(source, content.alt, kind);
       else if (
         typeof content.data === "string" && typeof content.mimeType === "string" &&
         /^image\/(?:png|jpe?g|gif|webp|bmp|avif|svg\+xml)$/i.test(content.mimeType)
-      ) append(`data:${content.mimeType};base64,${content.data}`, content.alt, "attachment");
-      else if (nested) append(nested.url, content.alt, "attachment");
+      ) append(`data:${content.mimeType};base64,${content.data}`, content.alt, kind);
+      else if (nested) append(nested.url, content.alt, kind);
     }
   };
   if (item.type === "imageView") append(item.path, "Viewed image", "attachment");
@@ -96,7 +96,9 @@ export function getItemImages(item: TranscriptItem): TranscriptImage[] {
   if (["mcpToolCall", "dynamicToolCall", "functionCallOutput"].includes(item.type)) {
     const result = object(item.result);
     for (const list of [item.contentItems, result?.content, item.output]) {
-      if (Array.isArray(list)) list.slice(0, MAX_IMAGES).forEach(attachment);
+      if (Array.isArray(list)) {
+        list.slice(0, MAX_IMAGES).forEach((value) => attachment(value, "toolResult"));
+      }
     }
   }
   return images;

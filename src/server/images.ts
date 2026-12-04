@@ -1,5 +1,6 @@
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { TranscriptImage } from "../shared/images.ts";
 import { HttpError } from "./bridge.ts";
 import { SECURITY_HEADERS } from "./security.ts";
 
@@ -47,7 +48,7 @@ export async function readImage(
   source: string,
   cwd: string,
   home: string,
-  urlReference = false,
+  kind: TranscriptImage["kind"] = "attachment",
 ): Promise<{ bytes: Uint8Array; mime: string }> {
   if (/^data:/i.test(source)) {
     const match = source.match(/^data:(image\/[a-z0-9.+-]+);base64,([\s\S]*)$/i);
@@ -83,7 +84,7 @@ export async function readImage(
       throw new HttpError(400, "Remote images are opened as links.");
     }
     path = source;
-    if (urlReference) {
+    if (kind === "markdown") {
       try {
         path = decodeURIComponent(path.split(/[?#]/, 1)[0]);
       } catch {
@@ -95,9 +96,24 @@ export async function readImage(
   }
   let file: Deno.FsFile;
   try {
+    if (kind !== "attachment") {
+      const workspace = await Deno.realPath(cwd);
+      path = await Deno.realPath(path);
+      const fromWorkspace = relative(workspace, path);
+      if (
+        fromWorkspace === ".." || fromWorkspace.startsWith(`..${sep}`) ||
+        isAbsolute(fromWorkspace)
+      ) {
+        throw new HttpError(
+          403,
+          "Markdown and tool result images must be inside this chat's workspace.",
+        );
+      }
+    }
     if (!(await Deno.stat(path)).isFile) throw new Error();
     file = await Deno.open(path, { read: true });
-  } catch {
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
     throw new HttpError(404, "This image file is no longer available on this machine.");
   }
   try {

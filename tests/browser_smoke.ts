@@ -515,13 +515,13 @@ async function loadInlineImage(browser: Browser, itemId: string) {
     `document.querySelector(${JSON.stringify(selector)})`,
     `The saved or streamed image should render inline: ${itemId}`,
   );
-  await browser.evaluate(
-    `document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:"center"})`,
-  );
   await browser.waitFor(
-    `(() => { const image = document.querySelector(${
-      JSON.stringify(`${selector} [data-testid="inline-image-preview"]`)
-    }); return image?.complete && image.naturalWidth > 0; })()`,
+    `(() => {
+      const preview = document.querySelector(${JSON.stringify(selector)});
+      preview?.scrollIntoView({block: "center", behavior: "instant"});
+      const image = preview?.querySelector('[data-testid="inline-image-preview"]');
+      return image?.complete && image.naturalWidth > 0;
+    })()`,
     `The browser should decode the actual inline image: ${itemId}`,
   );
   assert.equal(
@@ -1654,9 +1654,60 @@ try {
     received.filter((entry) => entry.path.startsWith("/api/requests/")).length,
     answersBeforeModeChange,
   );
-  await browser.click(testId("request-accept-approval-beta"));
+  const approvalButton = JSON.stringify(testId("request-accept-approval-beta"));
+  const approvalShortcut =
+    'document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key:"A", ctrlKey:true, shiftKey:true, bubbles:true, cancelable:true}))';
+  await browser.evaluate(`
+    document.querySelector('[data-testid="chat-pane-beta"]')
+      .dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
+  `);
   await browser.waitFor(
-    `!document.querySelector(${JSON.stringify(testId("request-accept-approval-beta"))})`,
+    `document.querySelector('[data-testid="chat-pane-beta"]').classList.contains('focused')`,
+    "The chat with a pending approval should be selected",
+  );
+  await browser.evaluate(`document.querySelector('[data-testid="composer-beta"]').focus()`);
+  assert.equal(await browser.evaluate("document.activeElement?.id"), "composer-beta");
+  assert.equal(
+    await browser.evaluate(approvalShortcut),
+    true,
+    "The composer must not accept approval shortcuts",
+  );
+  await browser.evaluate("document.activeElement.blur()");
+  await browser.click('button[aria-label="Keyboard shortcuts"]');
+  await browser.waitFor(
+    `document.querySelector('[role="dialog"][aria-label="Keyboard shortcuts"]')`,
+    "The shortcuts dialog should open over the chat with a pending request",
+  );
+  assert.equal(
+    await browser.evaluate(approvalShortcut),
+    true,
+    "A modal must block approval shortcuts behind it",
+  );
+  await browser.click('button[aria-label="Close shortcuts"]');
+  await browser.waitFor(
+    `!document.querySelector('[role="dialog"][aria-label="Keyboard shortcuts"]')`,
+    "The shortcuts dialog should close",
+  );
+  await browser.evaluate(
+    `document.querySelector(${approvalButton}).style.transform = 'translateX(100vw)'`,
+  );
+  assert.equal(
+    await browser.evaluate(approvalShortcut),
+    true,
+    "An offscreen control must not accept a shortcut",
+  );
+  await browser.evaluate(`(() => {
+    const button = document.querySelector(${approvalButton});
+    button.style.removeProperty('transform');
+    button.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  })()`);
+  assert.equal(
+    await browser.evaluate(approvalShortcut),
+    false,
+    "A visible control should handle its shortcut",
+  );
+  await browser.waitFor(
+    `!document.querySelector(${approvalButton})`,
     "Resolved approval was not dismissed",
   );
   assert.equal(

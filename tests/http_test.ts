@@ -154,6 +154,25 @@ Deno.test("service shutdown closes SSE streams even while clients are connected"
   }
 });
 
+Deno.test("SSE drops slow subscribers when their event buffers fill", async () => {
+  const { bridge, handle, close } = await harness();
+  try {
+    const response = await handle(new Request("http://127.0.0.1:4310/api/events"));
+    const reader = response.body!.getReader();
+    await reader.read();
+    const notification = {
+      type: "notification" as const,
+      method: "item/test",
+      params: { text: "a".repeat(1024 * 1024) },
+    };
+    for (let count = 0; count < 64; count++) bridge.emit(notification);
+    assert.equal(bridge.listeners.size, 0);
+    await assert.rejects(reader.read(), /event stream fell behind/);
+  } finally {
+    await close();
+  }
+});
+
 Deno.test("HTTP steering preserves the target turn and surfaces completed-turn conflicts", async () => {
   const { bridge, handle, close } = await harness();
   try {

@@ -13,6 +13,8 @@ chat history, streaming, approvals, steering, per-chat settings, saved drafts an
 selection, inline images, and billing without accessing your Codex account or chat history. Set
 `CHROME_BIN` if Chrome or Chromium is installed at a custom path.
 
+Run `deno audit --frozen` to check the locked dependencies against the npm advisory registry.
+
 ## Installed runtime
 
 Run this command with Codices running.

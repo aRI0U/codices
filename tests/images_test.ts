@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { getItemImages } from "../src/shared/images.ts";
+import { getItemImages, type TranscriptImage } from "../src/shared/images.ts";
 import type { Thread, TranscriptItem } from "../src/shared/types.ts";
 import { Bridge, HttpError } from "../src/server/bridge.ts";
 import { createHandler } from "../src/server/http.ts";
@@ -124,7 +124,7 @@ Deno.test("image extraction reads tool image content without granting access fro
   assert.deepEqual(result, [{
     source: "data:image/png;base64," + PNG,
     alt: "Image",
-    kind: "attachment",
+    kind: "toolResult",
   }]);
   assert.equal(
     getItemImages({
@@ -154,21 +154,69 @@ Deno.test("image files resolve against chat cwd, home, file URLs and literal fil
     await Deno.writeFile(path, pngBytes);
     await Deno.writeFile(join(f.home, "home.png"), pngBytes);
     await Deno.writeFile(join(f.cwd, "literal%20#name.png"), pngBytes);
-    const sources: [string, boolean?][] = [
+    const sources: [string, TranscriptImage["kind"]?][] = [
       ["a chart.png"],
       [path],
       [pathToFileURL(path).href],
-      ["a%20chart.png?v=2#plot", true],
+      ["a%20chart.png?v=2#plot", "markdown"],
       ["~/home.png"],
       ["literal%20#name.png"],
     ];
-    for (const [source, urlReference] of sources) {
-      const image = await readImage(source, f.cwd, f.home, urlReference);
+    for (const [source, kind] of sources) {
+      const image = await readImage(source, f.cwd, f.home, kind);
       assert.equal(image.mime, "image/png");
       assert.deepEqual(image.bytes, pngBytes);
     }
     const data = await readImage("data:image/png;base64," + PNG, f.cwd, f.home);
     assert.deepEqual(data.bytes, pngBytes);
+  } finally {
+    await f.close();
+  }
+});
+
+Deno.test("Markdown image files stay inside the canonical workspace", async () => {
+  const f = await fixture();
+  try {
+    const workspaceAlias = join(f.root, "workspace-alias");
+    const plot = join(f.cwd, "plot.png");
+    const adjacentFolder = join(f.root, "project-archive");
+    const archivedPlot = join(adjacentFolder, "plot.png");
+    await Deno.mkdir(adjacentFolder);
+    await Deno.writeFile(plot, pngBytes);
+    await Deno.writeFile(archivedPlot, pngBytes);
+    await Deno.writeFile(join(f.home, "plot.png"), pngBytes);
+    await Deno.symlink(f.cwd, workspaceAlias);
+    await Deno.symlink(plot, join(f.cwd, "plot-link.png"));
+    await Deno.symlink(adjacentFolder, join(f.cwd, "archive"));
+
+    for (const reference of ["plot.png", plot, pathToFileURL(plot).href, "plot-link.png"]) {
+      const image = await readImage(reference, workspaceAlias, f.home, "markdown");
+      assert.deepEqual(image.bytes, pngBytes);
+    }
+    for (
+      const reference of [
+        "../project-archive/plot.png",
+        archivedPlot,
+        pathToFileURL(archivedPlot).href,
+        "archive/plot.png",
+        "~/plot.png",
+      ]
+    ) {
+      await assert.rejects(
+        () => readImage(reference, workspaceAlias, f.home, "markdown"),
+        status(403),
+      );
+    }
+
+    const attachment = await readImage(archivedPlot, workspaceAlias, f.home);
+    assert.deepEqual(attachment.bytes, pngBytes);
+    const embedded = await readImage(
+      "data:image/png;base64," + PNG,
+      workspaceAlias,
+      f.home,
+      "markdown",
+    );
+    assert.deepEqual(embedded.bytes, pngBytes);
   } finally {
     await f.close();
   }
@@ -366,6 +414,56 @@ Deno.test("image HTTP endpoint serves only transcript-selected bytes and preserv
     assert.equal(crossSite.status, 403);
     await crossSite.body?.cancel();
     assert.equal(f.bridge.managed.size, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+Deno.test("tool result previews use workspace files and still accept embedded images", async () => {
+  const f = await fixture();
+  try {
+    const literalFilename = "plot%20#version.png";
+    const externalFile = join(f.home, "plot.png");
+    await Deno.writeFile(join(f.cwd, literalFilename), pngBytes);
+    await Deno.writeFile(externalFile, pngBytes);
+    const toolImages = [
+      { type: "localImage", path: literalFilename },
+      { type: "image", url: pathToFileURL(externalFile).href },
+      { type: "image", data: PNG, mimeType: "image/png" },
+    ];
+    f.addThread("alpha", [
+      { id: "mcp", type: "mcpToolCall", result: { content: toolImages } },
+      { id: "dynamic", type: "dynamicToolCall", contentItems: toolImages },
+      { id: "function", type: "functionCallOutput", output: toolImages },
+      { id: "runtime", type: "imageView", path: externalFile },
+      {
+        id: "attached",
+        type: "userMessage",
+        content: [{ type: "localImage", path: externalFile }],
+      },
+    ]);
+    const handle = createHandler(f.bridge);
+    const preview = (itemId: string, index = 0) =>
+      handle(
+        new Request(
+          `http://127.0.0.1:4310/api/threads/alpha/images?itemId=${itemId}&index=${index}`,
+        ),
+      );
+    for (const itemId of ["mcp", "dynamic", "function"]) {
+      for (const index of [0, 2]) {
+        const displayed = await preview(itemId, index);
+        assert.equal(displayed.status, 200);
+        assert.deepEqual(new Uint8Array(await displayed.arrayBuffer()), pngBytes);
+      }
+      const outside = await preview(itemId, 1);
+      assert.equal(outside.status, 403);
+      await outside.body?.cancel();
+    }
+    for (const itemId of ["runtime", "attached"]) {
+      const displayed = await preview(itemId);
+      assert.equal(displayed.status, 200);
+      assert.deepEqual(new Uint8Array(await displayed.arrayBuffer()), pngBytes);
+    }
   } finally {
     await f.close();
   }
